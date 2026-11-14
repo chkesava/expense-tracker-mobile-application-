@@ -44,6 +44,9 @@ import { SetupProgressProvider } from "@/providers/SetupProgressProvider";
 import { useSettings } from "@/providers/SettingsProvider";
 import { useSystemSettings } from "@/providers/SystemSettingsProvider";
 import { ThemeOverride, useRegisterShellTheme, useTheme } from "@/theme/ThemeProvider";
+import { SpendlyDesignScope } from "@/components/ui/designScope";
+import { SpendlyTamaguiProvider } from "@/components/ui/tamagui";
+import { IconSetScope } from "@/components/icons";
 
 function AppShellInner() {
   const { settings } = useSettings();
@@ -541,23 +544,32 @@ function ProtectedAppLayout() {
 
   return (
     <PrivacyLock>
-      <SpendlyUIScope>
-      <FinanceDataProvider>
-        <ExpenseReferenceDataProvider>
-          <BorrowingsReceivablesProvider>
-            <CreditCardBillsProvider>
-              <ModalProvider>
-                <SetupProgressProvider>
-                  <LedgerStateProvider>
-                    <AppShellInner />
-                  </LedgerStateProvider>
-                </SetupProgressProvider>
-              </ModalProvider>
-            </CreditCardBillsProvider>
-          </BorrowingsReceivablesProvider>
-        </ExpenseReferenceDataProvider>
-      </FinanceDataProvider>
-      </SpendlyUIScope>
+      {/* SPENDLY-776: Tamagui/Iconoir scope, Expense only. Ganesh Seva and
+          Nutrition Tracker mount neither this layout nor these providers,
+          so they are unaffected — see docs/ui-modernization/TAMAGUI_DESIGN_SYSTEM.md §3. */}
+      <SpendlyTamaguiProvider>
+        <SpendlyDesignScope scope="tamagui">
+          <IconSetScope set="iconoir">
+            <SpendlyUIScope>
+              <FinanceDataProvider>
+                <ExpenseReferenceDataProvider>
+                  <BorrowingsReceivablesProvider>
+                    <CreditCardBillsProvider>
+                      <ModalProvider>
+                        <SetupProgressProvider>
+                          <LedgerStateProvider>
+                            <AppShellInner />
+                          </LedgerStateProvider>
+                        </SetupProgressProvider>
+                      </ModalProvider>
+                    </CreditCardBillsProvider>
+                  </BorrowingsReceivablesProvider>
+                </ExpenseReferenceDataProvider>
+              </FinanceDataProvider>
+            </SpendlyUIScope>
+          </IconSetScope>
+        </SpendlyDesignScope>
+      </SpendlyTamaguiProvider>
     </PrivacyLock>
   );
 }
