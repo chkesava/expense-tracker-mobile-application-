@@ -1,15 +1,30 @@
 const path = require("path");
 const { getDefaultConfig } = require("expo/metro-config");
 const { withNativeWind } = require("nativewind/metro");
+const { withTamaguiResolver } = require("./scripts/metro/tamaguiResolver");
 
 /** @type {import('expo/metro-config').MetroConfig} */
 const config = getDefaultConfig(__dirname);
 
 /**
- * Firebase Auth RN entry (getReactNativePersistence / AsyncStorage) depends on
- * the package.json "react-native" field. With package exports enabled (Expo
- * default), Metro can resolve the web Auth build and emit the persistence warning.
- * @see https://docs.expo.dev/guides/using-firebase/
+ * Package exports resolution stays OFF globally.
+ *
+ * Originally this was required because the Firebase Auth RN entry depended on
+ * the package.json "react-native" field, and enabling exports let Metro
+ * resolve the web Auth build instead (see https://docs.expo.dev/guides/using-firebase/).
+ * That reason no longer applies: since SPENDLY-638, native Auth is the
+ * `@react-native-firebase/auth` native SDK (lib/firebase.native.ts), not the
+ * Firebase JS SDK, so the Android/iOS bundle contains zero `@firebase/*`
+ * modules regardless of this setting (verified in the Phase 1 Tamagui POC,
+ * see docs/ui-modernization/TAMAGUI_COMPATIBILITY_REPORT.md §1, finding F-1).
+ *
+ * It stays off anyway: enabling it globally (Phase 1 "Approach A") re-resolves
+ * ~19 unrelated existing dependencies (zod, @tanstack/query-core,
+ * @noble/hashes, @gluestack-ui/utils, @radix-ui/*, tailwind-merge, …) to
+ * different files for no benefit — see the same report §3A. Tamagui v3 needs
+ * exports for its own subpaths only; see `withTamaguiResolver` below, which
+ * narrows exports-on resolution to `tamagui`/`@tamagui/*` specifiers and
+ * leaves every other module (Firebase included) on this legacy resolution.
  */
 config.resolver.unstable_enablePackageExports = false;
 
@@ -112,7 +127,8 @@ config.resolver.extraNodeModules = {
  * merely be silently dead — Android registered no shortcuts at all.
  *
  * Point at the `react-native` condition's entry directly. Re-enabling
- * package exports globally is not an option here; see line 13.
+ * package exports globally is not an option here; see the comment above
+ * `unstable_enablePackageExports = false`.
  */
 const quickActionsEntry = path.resolve(
   __dirname,
@@ -120,6 +136,7 @@ const quickActionsEntry = path.resolve(
 );
 
 const previousResolveRequest = config.resolver.resolveRequest;
+const resolveWithLegacyFallback = withTamaguiResolver(previousResolveRequest);
 config.resolver.resolveRequest = (context, moduleName, platform) => {
   if (moduleName === "product-splash-overlay") {
     return { type: "sourceFile", filePath: splashOverlayFile };
@@ -128,11 +145,20 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   if (moduleName === "expo-quick-actions" && platform !== "web") {
     return { type: "sourceFile", filePath: quickActionsEntry };
   }
-  if (previousResolveRequest) {
-    return previousResolveRequest(context, moduleName, platform);
-  }
-  return context.resolveRequest(context, moduleName, platform);
+  return resolveWithLegacyFallback(context, moduleName, platform);
 };
+
+// SPENDLY-774: the Tamagui dev sandbox is Expense-only. Without this, Expo
+// Router would bundle it (and Tamagui) into Ganesh/Nutrition builds too.
+if (activeProduct && activeProduct !== "expense") {
+  const currentBlockList = config.resolver.blockList;
+  const currentList = Array.isArray(currentBlockList)
+    ? currentBlockList
+    : currentBlockList
+      ? [currentBlockList]
+      : [];
+  config.resolver.blockList = [...currentList, /[\\/]app[\\/]\(dev\)[\\/]tamagui-sandbox\.tsx$/];
+}
 
 if (activeProduct === "ganesh") {
   const currentBlockList = config.resolver.blockList;

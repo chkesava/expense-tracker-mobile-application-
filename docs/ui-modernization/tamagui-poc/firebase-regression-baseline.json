@@ -1,0 +1,47 @@
+{
+  "label": "baseline-main",
+  "results": [
+    {
+      "step": "startup reaches login screen",
+      "ok": true,
+      "detail": "state=out in 103.5s"
+    },
+    {
+      "step": "login with email/password",
+      "ok": true,
+      "detail": "state=in"
+    },
+    {
+      "step": "firestore read (seeded 'HDFC Savings' account renders)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "firestore write (app created categories on first sign-in)",
+      "ok": true,
+      "detail": "categories 0 -> 150"
+    },
+    {
+      "step": "auth persists across browser restart",
+      "ok": true,
+      "detail": "state=in"
+    },
+    {
+      "step": "restored session reads Firestore",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "logout returns to login",
+      "ok": true,
+      "detail": "state=out"
+    },
+    {
+      "step": "signed-out state persists across restart",
+      "ok": true,
+      "detail": "state=out"
+    }
+  ],
+  "consoleErrors": [],
+  "seconds": 145.828
+}
