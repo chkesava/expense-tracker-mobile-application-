@@ -10,6 +10,15 @@ import {
   type ViewStyle,
 } from "react-native";
 import { Card as GluestackCard } from "@/components/ui/card/index";
+import { useSpendlyDesignScope } from "./designScope";
+// SPENDLY-777: imported by its virtual module name, resolved per-product by
+// metro.config.js — never `./CardTamagui` directly. Card.tsx is shared by
+// all three products, so a direct import here would statically bundle
+// tamagui into Ganesh/Nutrition even though they never render this branch
+// (Metro bundles by static imports, not the runtime
+// `designScope === "tamagui"` check below). See
+// docs/SPENDLY-777-tamagui-core-toast.md.
+import CardTamagui from "card-tamagui-item";
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -103,6 +112,7 @@ export function Card({
 }: CardProps) {
   const { theme, themeName } = useTheme();
   const isDark = themeUsesDarkPalette(themeName);
+  const designScope = useSpendlyDesignScope();
 
   const isInteractive = (interactive ?? Boolean(onPress || onLongPress)) && !disabled;
 
@@ -354,6 +364,14 @@ export function Card({
           {cardInner}
         </Pressable>
       </Animated.View>
+    );
+  }
+
+  if (designScope === "tamagui") {
+    return (
+      <CardTamagui testID={testID} flushShell={flushShell} density={density} containerStyle={containerStyle}>
+        {cardInner}
+      </CardTamagui>
     );
   }
 

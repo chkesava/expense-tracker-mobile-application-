@@ -109,9 +109,55 @@ const splashOverlayFile =
       ? path.resolve(__dirname, "components/splash/WorkspaceSplashOverlay.tsx")
       : path.resolve(__dirname, "components/splash/DefaultSplashOverlay.tsx");
 
+/**
+ * SPENDLY-777. The Expense-only Tamagui-styled toast item, resolved for
+ * every product the SAME way product-splash-overlay is: lib/toast.tsx
+ * (shared by all three products, 164 callers) must import this by its
+ * virtual name only, never the real file path directly — Metro bundles
+ * based on static imports regardless of the runtime
+ * `SpendlyDesignScope === 'tamagui'` check inside lib/toast.tsx, so an
+ * unconditional direct import would still pull tamagui and the
+ * Iconoir-backed icon registry into Ganesh/Nutrition's bundles even though
+ * neither ever renders it. Verified via a real `expo export` + bundle grep
+ * before and after this fix — see docs/SPENDLY-777-tamagui-core-toast.md.
+ */
+// Explicitly exclude only Ganesh/Nutrition (the products that must never
+// reach Tamagui), rather than allowlisting "expense" alone: an unset
+// EXPO_PUBLIC_PRODUCT is the combined build (today's production build, per
+// docs/MULTI_APP_SEPARATION_ANALYSIS.md), which still needs the real
+// component for its Expense routes.
+const toastTamaguiItemFile =
+  activeProduct === "ganesh" || activeProduct === "nutrition"
+    ? path.resolve(__dirname, "components/ui/ToastItemStub.tsx")
+    : path.resolve(__dirname, "components/ui/ToastItemTamagui.tsx");
+
+/**
+ * SPENDLY-777 (follow-up). Same leak, same fix, for the three core
+ * components whose Tamagui-backed internals were ALSO unconditionally
+ * imported by their shared wrapper (Button.tsx, Input.tsx, Card.tsx) — a
+ * real `expo export` + bundle grep caught ~100 "tamagui" references still
+ * present in Ganesh/Nutrition web bundles AFTER the toast fix landed,
+ * traced to these three, not to lib/toast.tsx. See
+ * docs/SPENDLY-777-tamagui-core-toast.md.
+ */
+const isGaneshOrNutrition = activeProduct === "ganesh" || activeProduct === "nutrition";
+const buttonTamaguiItemFile = isGaneshOrNutrition
+  ? path.resolve(__dirname, "components/ui/ButtonTamaguiStub.tsx")
+  : path.resolve(__dirname, "components/ui/ButtonTamagui.tsx");
+const inputTamaguiItemFile = isGaneshOrNutrition
+  ? path.resolve(__dirname, "components/ui/InputTamaguiStub.tsx")
+  : path.resolve(__dirname, "components/ui/InputTamagui.tsx");
+const cardTamaguiItemFile = isGaneshOrNutrition
+  ? path.resolve(__dirname, "components/ui/CardTamaguiStub.tsx")
+  : path.resolve(__dirname, "components/ui/CardTamagui.tsx");
+
 config.resolver.extraNodeModules = {
   ...(config.resolver.extraNodeModules || {}),
   "product-splash-overlay": splashOverlayFile,
+  "toast-tamagui-item": toastTamaguiItemFile,
+  "button-tamagui-item": buttonTamaguiItemFile,
+  "input-tamagui-item": inputTamaguiItemFile,
+  "card-tamagui-item": cardTamaguiItemFile,
 };
 
 /**
@@ -140,6 +186,18 @@ const resolveWithLegacyFallback = withTamaguiResolver(previousResolveRequest);
 config.resolver.resolveRequest = (context, moduleName, platform) => {
   if (moduleName === "product-splash-overlay") {
     return { type: "sourceFile", filePath: splashOverlayFile };
+  }
+  if (moduleName === "toast-tamagui-item") {
+    return { type: "sourceFile", filePath: toastTamaguiItemFile };
+  }
+  if (moduleName === "button-tamagui-item") {
+    return { type: "sourceFile", filePath: buttonTamaguiItemFile };
+  }
+  if (moduleName === "input-tamagui-item") {
+    return { type: "sourceFile", filePath: inputTamaguiItemFile };
+  }
+  if (moduleName === "card-tamagui-item") {
+    return { type: "sourceFile", filePath: cardTamaguiItemFile };
   }
   // Web has its own implementation and resolves through the same gap.
   if (moduleName === "expo-quick-actions" && platform !== "web") {

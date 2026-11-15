@@ -8,6 +8,18 @@
       ],
       "product-splash-overlay": [
         "./components/splash/DefaultSplashOverlay.tsx"
+      ],
+      "toast-tamagui-item": [
+        "./components/ui/ToastItemTamagui.tsx"
+      ],
+      "button-tamagui-item": [
+        "./components/ui/ButtonTamagui.tsx"
+      ],
+      "input-tamagui-item": [
+        "./components/ui/InputTamagui.tsx"
+      ],
+      "card-tamagui-item": [
+        "./components/ui/CardTamagui.tsx"
       ]
     }
   },

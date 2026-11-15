@@ -25,22 +25,55 @@ import { haptic } from "@/lib/haptics";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
 import { SPENDLY_DIALOG_MAX_WIDTH } from "@/shared/utils/responsiveLayout";
 import { activeToastHost, addToastHost, removeToastHost, ROOT_TOAST_HOST } from "@/lib/toastHosts";
+import { useSpendlyDesignScope } from "@/components/ui/designScope";
+// SPENDLY-777: imported by its virtual module name, resolved per-product by
+// metro.config.js — never `@/components/ui/ToastItemTamagui` directly. This
+// file is shared by all three products (164 callers), so a direct import
+// here would statically bundle tamagui and the Iconoir-backed icon
+// registry into Ganesh/Nutrition even though they never render this
+// component (Metro bundles by static imports, not the runtime
+// `designScope === "tamagui"` check below) — verified the hard way via a
+// real `expo export` + bundle grep; see
+// docs/SPENDLY-777-tamagui-core-toast.md.
+import ToastItemTamagui from "toast-tamagui-item";
+import {
+  defaultToastDuration,
+  normalizeToastOptions,
+  type ToastAction,
+  type ToastKind,
+  type ToastOptions,
+} from "@/lib/toastOptions";
 
-export type ToastKind = "success" | "error" | "info" | "warning" | "message";
+export type { ToastAction, ToastKind, ToastOptions } from "@/lib/toastOptions";
 
 type ToastItem = {
   id: string;
   kind: ToastKind;
   message: string;
   duration: number;
+  title?: string;
+  description?: string;
+  action?: ToastAction;
 };
 
 type ToastApi = {
-  show: (message: string, kind?: ToastKind, durationMs?: number) => void;
-  success: (message: string, durationMs?: number) => void;
-  error: (message: string, durationMs?: number) => void;
-  info: (message: string, durationMs?: number) => void;
-  warning: (message: string, durationMs?: number) => void;
+  show: (message: string, kind?: ToastKind, durationMsOrOptions?: number | ToastOptions) => string;
+  success: (message: string, durationMsOrOptions?: number | ToastOptions) => string;
+  error: (message: string, durationMsOrOptions?: number | ToastOptions) => string;
+  info: (message: string, durationMsOrOptions?: number | ToastOptions) => string;
+  warning: (message: string, durationMsOrOptions?: number | ToastOptions) => string;
+  /** Shows a persistent "loading" toast; dismiss it manually or with another `show(..., { id })` call. */
+  loading: (message: string, options?: Omit<ToastOptions, "durationMs">) => string;
+  /**
+   * Shows a loading toast immediately, then transitions it (in place, same
+   * id) to success or error once `promise` settles. Returns the promise's
+   * own result/rejection unchanged, so it composes with existing
+   * `await somePromise` call sites.
+   */
+  promise: <T>(
+    promise: Promise<T>,
+    messages: { loading: string; success: string | ((value: T) => string); error: string | ((error: unknown) => string) }
+  ) => Promise<T>;
   dismiss: (id?: string) => void;
 };
 
@@ -57,15 +90,17 @@ type ToastHostState = {
 const ToastHostContext = createContext<ToastHostState | undefined>(undefined);
 
 let externalApi: ToastApi | null = null;
+const NOOP_ID = "";
 
 /** Imperative toast API (mirrors web `lib/toast.ts` surface for Phase 1). */
 export const toast: ToastApi = {
-  show: (message, kind = "message", durationMs) =>
-    externalApi?.show(message, kind, durationMs),
-  success: (message, durationMs) => externalApi?.success(message, durationMs),
-  error: (message, durationMs) => externalApi?.error(message, durationMs),
-  info: (message, durationMs) => externalApi?.info(message, durationMs),
-  warning: (message, durationMs) => externalApi?.warning(message, durationMs),
+  show: (message, kind = "message", opts) => externalApi?.show(message, kind, opts) ?? NOOP_ID,
+  success: (message, opts) => externalApi?.success(message, opts) ?? NOOP_ID,
+  error: (message, opts) => externalApi?.error(message, opts) ?? NOOP_ID,
+  info: (message, opts) => externalApi?.info(message, opts) ?? NOOP_ID,
+  warning: (message, opts) => externalApi?.warning(message, opts) ?? NOOP_ID,
+  loading: (message, opts) => externalApi?.loading(message, opts) ?? NOOP_ID,
+  promise: (promise, messages) => externalApi?.promise(promise, messages) ?? promise,
   dismiss: (id) => externalApi?.dismiss(id),
 };
 
@@ -88,11 +123,27 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const show = useCallback(
-    (message: string, kind: ToastKind = "message", durationMs = 3200) => {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      setItems((prev) => [...prev.slice(-3), { id, kind, message, duration: durationMs }]);
-      const timer = setTimeout(() => dismiss(id), durationMs);
-      timers.current.set(id, timer);
+    (message: string, kind: ToastKind = "message", durationMsOrOptions?: number | ToastOptions) => {
+      const opts = normalizeToastOptions(durationMsOrOptions);
+      // "loading" has no default auto-dismiss — it's meant to be replaced
+      // (same id, via toast.promise) or dismissed manually.
+      const duration = opts.durationMs ?? defaultToastDuration(kind);
+      const id = opts.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const existingTimer = timers.current.get(id);
+      if (existingTimer) clearTimeout(existingTimer);
+
+      setItems((prev) => {
+        const withoutReplaced = prev.filter((i) => i.id !== id);
+        const next = { id, kind, message, duration, title: opts.title, description: opts.description, action: opts.action };
+        return [...withoutReplaced.slice(-3), next];
+      });
+
+      if (duration > 0) {
+        const timer = setTimeout(() => dismiss(id), duration);
+        timers.current.set(id, timer);
+      } else {
+        timers.current.delete(id);
+      }
 
       // Trigger tactile haptics based on toast kind
       if (kind === "success") {
@@ -100,8 +151,29 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       } else if (kind === "error") {
         void haptic.error();
       }
+      return id;
     },
     [dismiss]
+  );
+
+  const promiseToast = useCallback(
+    <T,>(
+      promiseValue: Promise<T>,
+      messages: { loading: string; success: string | ((value: T) => string); error: string | ((error: unknown) => string) }
+    ): Promise<T> => {
+      const id = show(messages.loading, "loading");
+      return promiseValue.then(
+        (value) => {
+          show(typeof messages.success === "function" ? messages.success(value) : messages.success, "success", { id });
+          return value;
+        },
+        (err) => {
+          show(typeof messages.error === "function" ? messages.error(err) : messages.error, "error", { id });
+          throw err;
+        }
+      );
+    },
+    [show]
   );
 
   const api = useMemo<ToastApi>(
@@ -111,9 +183,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       error: (m, d) => show(m, "error", d),
       info: (m, d) => show(m, "info", d),
       warning: (m, d) => show(m, "warning", d),
+      loading: (m, o) => show(m, "loading", o),
+      promise: promiseToast,
       dismiss,
     }),
-    [show, dismiss]
+    [show, dismiss, promiseToast]
   );
 
   externalApi = api;
@@ -178,6 +252,7 @@ function ToastViewport({
   const { isCompact } = useResponsiveLayout();
   const insets = useSafeAreaInsets();
   const { theme } = useTheme();
+  const designScope = useSpendlyDesignScope();
 
   const kindColor = (kind: ToastKind) => {
     switch (kind) {
@@ -220,18 +295,36 @@ function ToastViewport({
         isCompact ? null : styles.viewportWide,
       ]}
     >
-      {items.map((item) => {
-        const Icon = kindIcon(item.kind);
-        const mappedAction = item.kind === "message" ? "muted" : item.kind;
-        return (
-          <Pressable key={item.id} onPress={() => onDismiss(item.id)}>
-            <GluestackToast action={mappedAction as any} variant="solid">
-              {Icon ? <Icon size={18} color={kindColor(item.kind)} style={{ marginRight: 8 }} /> : null}
-              <GluestackToastTitle>{item.message}</GluestackToastTitle>
-            </GluestackToast>
-          </Pressable>
-        );
-      })}
+      {items.map((item) =>
+        designScope === "tamagui" ? (
+          <ToastItemTamagui
+            key={item.id}
+            tone={item.kind}
+            title={item.title}
+            message={item.message}
+            description={item.description}
+            action={item.action}
+            onDismiss={() => onDismiss(item.id)}
+          />
+        ) : (
+          (() => {
+            const Icon = kindIcon(item.kind);
+            // Gluestack's `action` prop has no "loading" variant; "loading"
+            // toasts are a SPENDLY-777 addition primarily for the Tamagui
+            // path above — map to "muted" here so the legacy path (Ganesh,
+            // Nutrition) never crashes if it's ever reached.
+            const mappedAction = item.kind === "message" || item.kind === "loading" ? "muted" : item.kind;
+            return (
+              <Pressable key={item.id} onPress={() => onDismiss(item.id)}>
+                <GluestackToast action={mappedAction as any} variant="solid">
+                  {Icon ? <Icon size={18} color={kindColor(item.kind)} style={{ marginRight: 8 }} /> : null}
+                  <GluestackToastTitle>{item.title ? `${item.title}: ${item.message}` : item.message}</GluestackToastTitle>
+                </GluestackToast>
+              </Pressable>
+            );
+          })()
+        )
+      )}
     </View>
   );
 }

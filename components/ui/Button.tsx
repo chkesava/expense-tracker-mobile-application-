@@ -9,6 +9,16 @@ import { haptic as hapticFeedback } from "@/lib/haptics";
 import { useTheme } from "@/theme/ThemeProvider";
 import { gluestackSchemeFor } from "@/theme/tokens";
 import { contrastRatio, hexToRgb } from "./glassTokens";
+import { useSpendlyDesignScope } from "./designScope";
+// SPENDLY-777: imported by its virtual module name, resolved per-product by
+// metro.config.js — never `./ButtonTamagui` directly. Button.tsx is shared
+// by all three products, so a direct import here would statically bundle
+// tamagui into Ganesh/Nutrition even though they never render this branch
+// (Metro bundles by static imports, not the runtime
+// `designScope === "tamagui"` check below). See
+// docs/SPENDLY-777-tamagui-core-toast.md.
+import ButtonTamagui from "button-tamagui-item";
+import { resolveButtonTamaguiColors } from "./tamaguiVariantColors";
 
 export type ButtonVariant =
   | "primary"
@@ -50,6 +60,7 @@ export function Button({
   ...props
 }: ButtonProps) {
   const { theme, themeName } = useTheme();
+  const designScope = useSpendlyDesignScope();
   const isDisabled = disabled || loading;
 
   const handlePress = (e: any) => {
@@ -108,6 +119,36 @@ export function Button({
     fontFamily: theme.fontFamily.semibold,
     ...(labelColor ? { color: labelColor } : null),
   };
+
+  // Tamagui-path only background+text colours, replicating exactly what
+  // Gluestack's own variant CSS (components/ui/button/index.tsx's
+  // `buttonStyle`/`buttonTextStyle` tva()) already renders for the legacy
+  // path via theme CSS variables — the legacy path is untouched and keeps
+  // getting its colours from that CSS, not from this. See
+  // tamaguiVariantColors.ts (unit tested in lib/tamaguiVariantColors.test.ts).
+  const { backgroundColor: tamaguiBackgroundColor, textColor: tamaguiLabelColor } = resolveButtonTamaguiColors(
+    variant,
+    theme.colors,
+    labelColor
+  );
+
+  if (designScope === "tamagui") {
+    return (
+      <ButtonTamagui
+        variant={variant}
+        size={size}
+        loading={loading}
+        isDisabled={isDisabled}
+        onPress={handlePress}
+        style={[sizeStyle, tonalStyle, { backgroundColor: tamaguiBackgroundColor }, style]}
+        labelStyle={{ ...labelStyle, color: tamaguiLabelColor }}
+        labelLines={labelLines}
+        {...props}
+      >
+        {children}
+      </ButtonTamagui>
+    );
+  }
 
   return (
     <GluestackButton
