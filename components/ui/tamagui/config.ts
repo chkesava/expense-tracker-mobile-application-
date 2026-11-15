@@ -5,6 +5,8 @@
  * - tokens from `./tokens` (Spendly space/radius added to v6 scales),
  * - one theme per Spendly palette from `./theme`,
  * - Inter (already loaded by `app/_layout.tsx`) as the body/heading face,
+ * - Spendly's own named type-scale steps (./typography) added alongside
+ *   v6's numeric size tokens, so `size="$titleLarge"` etc. work too,
  * - the Reanimated animation driver (Reanimated 4.5 is already installed).
  * No optimizing compiler is used; everything runs at runtime.
  */
@@ -15,6 +17,7 @@ import { createFont, createTamagui } from "tamagui";
 import { spendlyFontFamily } from "./tokens";
 import { buildTamaguiThemes } from "./theme";
 import { tamaguiTokens } from "./tokens";
+import { spendlyFontSize, spendlyFontWeightKey, spendlyLineHeight } from "./typography";
 
 const interFace = {
   400: { normal: spendlyFontFamily.regular },
@@ -23,8 +26,27 @@ const interFace = {
   700: { normal: spendlyFontFamily.bold },
 };
 
-const body = createFont({ ...defaultConfig.fonts.body, family: spendlyFontFamily.regular, face: interFace });
-const heading = createFont({ ...defaultConfig.fonts.heading, family: spendlyFontFamily.semibold, face: interFace });
+const weightNumberFor = { regular: 400, medium: 500, semibold: 600 } as const;
+const spendlyWeight = Object.fromEntries(
+  Object.entries(spendlyFontWeightKey).map(([key, w]) => [key, weightNumberFor[w]])
+);
+
+const body = createFont({
+  ...defaultConfig.fonts.body,
+  family: spendlyFontFamily.regular,
+  face: interFace,
+  size: { ...defaultConfig.fonts.body.size, ...spendlyFontSize },
+  lineHeight: { ...defaultConfig.fonts.body.lineHeight, ...spendlyLineHeight },
+  weight: { ...defaultConfig.fonts.body.weight, ...spendlyWeight },
+});
+const heading = createFont({
+  ...defaultConfig.fonts.heading,
+  family: spendlyFontFamily.semibold,
+  face: interFace,
+  size: { ...defaultConfig.fonts.heading.size, ...spendlyFontSize },
+  lineHeight: { ...defaultConfig.fonts.heading.lineHeight, ...spendlyLineHeight },
+  weight: { ...defaultConfig.fonts.heading.weight, ...spendlyWeight },
+});
 
 export const spendlyTamaguiConfig = createTamagui({
   ...defaultConfig,

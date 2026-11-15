@@ -17,8 +17,8 @@
 | Story | Jira | Scope | State |
 |---|---|---|---|
 | Story 0 | — (epic setup) | Epic branch, carry over Phase 1 POC, harden the scoped resolver, fix the stale Firebase comment, type-fix the theme adapter, resolver unit tests | Merged to the epic branch (`17128084`) |
-| A | SPENDLY-775 | Component discovery: full Tamagui catalog, component migration plan, Iconoir matrix, design-system first draft (docs only) | In Progress — this doc |
-| B | SPENDLY-776 | Foundation: hardened resolver extraction (done in Story 0), Iconoir install, icon registry, Tamagui provider in the Expense shell | To Do |
+| A | SPENDLY-775 | Component discovery: full Tamagui catalog, component migration plan, Iconoir matrix, design-system first draft (docs only) | Merged to the epic branch (`0b20d3b3`) |
+| B | SPENDLY-776 | Foundation: hardened resolver extraction (done in Story 0), Iconoir install, icon registry, Tamagui provider in the Expense shell | In Progress — [docs/SPENDLY-776-tamagui-foundation.md](SPENDLY-776-tamagui-foundation.md) |
 | C | SPENDLY-777 | Core primitives (Button/Input/Card/Chip/SegmentedControl on Tamagui) + centralized Toast | To Do |
 | D | SPENDLY-778 | Interactive components: Dialog, Sheet, Menu, Select, Popover, Tooltip, Accordion | To Do |
 | E | SPENDLY-779 | Forms: React Hook Form + Zod integration | To Do |
@@ -46,7 +46,7 @@
 
 - `npx tsc -p tsconfig.json --noEmit` — 0 errors required.
 - `npm test` — full suite, no new failures.
-- `node scripts/check-module-graph.js` (Stage B onward) — Ganesh and Nutrition's non-Tamagui/non-Iconoir module sets must stay byte-identical to the committed baselines.
+- `node scripts/module-graph/check-module-graph.js --check <product> <sourceMapPath>` (Stage B onward) — Ganesh and Nutrition's module sets must stay byte-identical to the committed baselines in `scripts/module-graph/baselines/`.
 - Bundle-size tracking against the Phase 1 POC baseline (Expense Android 14,051,348 B / web 11,941,506 B raw / 2,690,356 B gzip).
 - Device QA on the owner's phone (Spendly Test, Firebase emulator) from Stage C onward.
 
