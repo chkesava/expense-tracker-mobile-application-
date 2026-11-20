@@ -47,6 +47,7 @@ import { ThemeOverride, useRegisterShellTheme, useTheme } from "@/theme/ThemePro
 import { SpendlyDesignScope } from "@/components/ui/designScope";
 import { SpendlyTamaguiProvider } from "@/components/ui/tamagui";
 import { IconSetScope } from "@/components/icons";
+import { ToastSheetHost } from "@/lib/toast";
 
 function AppShellInner() {
   const { settings } = useSettings();
@@ -559,6 +560,24 @@ function ProtectedAppLayout() {
                         <SetupProgressProvider>
                           <LedgerStateProvider>
                             <AppShellInner />
+                            {/* SPENDLY-777 hotfix: lib/toast.tsx's own
+                                viewport renders as a sibling of the router
+                                outlet in app/_layout.tsx, outside this
+                                SpendlyDesignScope boundary, so it could
+                                never see scope === 'tamagui' — toasts
+                                always rendered via the legacy Gluestack
+                                path regardless of which screen was active.
+                                Reusing the existing SPENDLY-708 host-
+                                registration mechanism (built for exactly
+                                this "draw it somewhere other than the
+                                default root view" problem) rather than
+                                inventing a new one: this host registers
+                                once, for the Expense session's lifetime,
+                                and becomes the active one whenever no
+                                sheet's own ToastSheetHost has registered on
+                                top of it — so SPENDLY-708's sheet-routing
+                                behaviour is unchanged. */}
+                            <ToastSheetHost />
                           </LedgerStateProvider>
                         </SetupProgressProvider>
                       </ModalProvider>
