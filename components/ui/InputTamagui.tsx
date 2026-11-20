@@ -14,9 +14,10 @@
 // docs/ui-modernization/TAMAGUI_COMPATIBILITY_REPORT.md). Plain values are
 // unambiguous either way.
 import type { ReactNode } from "react";
-import type { StyleProp, TextInputProps, ViewStyle } from "react-native";
+import { StyleSheet, type StyleProp, type TextInputProps, type ViewStyle } from "react-native";
 import { Input as TamaguiInput, SizableText, XStack, YStack } from "tamagui";
 
+import { splitAccessibilityProps } from "@/lib/tamaguiAccessibility";
 import type { ColorTokens } from "@/theme/tokens";
 
 export type InputTamaguiProps = TextInputProps & {
@@ -49,9 +50,27 @@ export function InputTamagui({
 }: InputTamaguiProps) {
   const isInvalid = Boolean(error);
   const isDisabled = editable === false;
+  // SPENDLY-777 hotfix: see the matching comment in ButtonTamagui.tsx —
+  // Tamagui's web renderer needs a flattened style object, never a raw
+  // array (StyleProp<ViewStyle> callers commonly pass).
+  const flatContainerStyle = StyleSheet.flatten(containerStyle);
+  const flatInputStyle = StyleSheet.flatten([
+    {
+      fontFamily,
+      minWidth: 0,
+      paddingHorizontal: leadingIcon || trailingIcon ? 0 : 12,
+      borderWidth: 0,
+      backgroundColor: "transparent",
+    },
+    style,
+  ]);
+  // SPENDLY-777 hotfix: see lib/tamaguiAccessibility.ts — RN accessibility
+  // props forwarded raw onto Tamagui's web Input reach the DOM as literal
+  // attributes, which React logs as a console.error.
+  const { ariaProps, rest: domSafeProps } = splitAccessibilityProps(props as Record<string, unknown>);
 
   return (
-    <YStack style={containerStyle as any} opacity={isDisabled ? 0.5 : 1}>
+    <YStack style={flatContainerStyle as any} opacity={isDisabled ? 0.5 : 1}>
       {label ? (
         <SizableText style={{ fontFamily: labelFontFamily, marginBottom: 4, color: colors.foreground }}>
           {label}
@@ -73,19 +92,10 @@ export function InputTamagui({
           onFocus={onFocus as any}
           onBlur={onBlur as any}
           disabled={isDisabled}
-          style={
-            [
-              {
-                fontFamily,
-                minWidth: 0,
-                paddingHorizontal: leadingIcon || trailingIcon ? 0 : 12,
-                borderWidth: 0,
-                backgroundColor: "transparent",
-              },
-              style,
-            ] as any
-          }
-          {...(props as any)}
+          aria-invalid={isInvalid}
+          aria-label={ariaProps["aria-label"] as string | undefined}
+          style={flatInputStyle as any}
+          {...(domSafeProps as any)}
         />
         {trailingIcon ? <XStack style={{ paddingRight: 4 }}>{trailingIcon}</XStack> : null}
       </XStack>

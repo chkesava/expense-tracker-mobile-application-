@@ -4,9 +4,10 @@
 // Button.tsx — this file only swaps which primitive renders the result, so
 // behaviour (variant mapping, haptics, sizing, disabled/loading state)
 // cannot drift between the two paths.
-import type { GestureResponderEvent, StyleProp, TextStyle, ViewStyle } from "react-native";
+import { StyleSheet, type GestureResponderEvent, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import { Button as TamaguiButtonFrame, ButtonText as TamaguiButtonText, Spinner } from "tamagui";
 
+import { splitAccessibilityProps } from "@/lib/tamaguiAccessibility";
 import type { ButtonSize, ButtonVariant } from "./Button";
 
 export type ButtonTamaguiProps = {
@@ -38,20 +39,39 @@ export function ButtonTamagui({
   // (colour, tonal/elevated backgrounds) comes through as plain style, same
   // as the Gluestack path's `style={[sizeStyle, tonalStyle, style]}`.
   const tamaguiVariant = variant === "outline" ? "outlined" : variant === "ghost" || variant === "text" ? "quiet" : undefined;
+  // SPENDLY-777 hotfix: Tamagui's web renderer applies `style` to the DOM
+  // node directly rather than calling RN's StyleSheet.flatten() first — a
+  // raw array (as every caller here passes, e.g.
+  // `style={[sizeStyle, tonalStyle, style]}`) crashed with "Failed to set
+  // an indexed property [0] on 'CSSStyleDeclaration'" the moment any real
+  // screen rendered a Tamagui-scoped Button. Flatten to a single object
+  // before handing it to any Tamagui primitive.
+  const flatStyle = StyleSheet.flatten(style);
+  const flatLabelStyle = StyleSheet.flatten(
+    labelLines > 1 ? [labelStyle, { flexShrink: 1, textAlign: "center" as const }] : labelStyle
+  );
+  // SPENDLY-777 hotfix: see lib/tamaguiAccessibility.ts — RN accessibility
+  // props forwarded raw onto a Tamagui web primitive reach the DOM as
+  // literal attributes, which React logs as a console.error and the app's
+  // log-box pipeline then renders as an empty box in place of the button.
+  const { ariaProps, rest: domSafeRest } = splitAccessibilityProps(rest);
 
   return (
     <TamaguiButtonFrame
       variant={tamaguiVariant}
       disabled={isDisabled}
       onPress={onPress as (e: unknown) => void}
-      accessibilityState={{ disabled: isDisabled, busy: loading }}
-      style={style as any}
-      {...rest}
+      role={(ariaProps.role as any) ?? "button"}
+      aria-label={ariaProps["aria-label"] as string | undefined}
+      aria-disabled={isDisabled}
+      aria-busy={loading}
+      style={flatStyle as any}
+      {...domSafeRest}
     >
       {loading && <Spinner color={labelStyle.color as string} size="small" />}
       {typeof children === "string" ? (
         <TamaguiButtonText
-          style={(labelLines > 1 ? [labelStyle, { flexShrink: 1, textAlign: "center" as const }] : labelStyle) as any}
+          style={flatLabelStyle as any}
           numberOfLines={labelLines}
         >
           {children}
