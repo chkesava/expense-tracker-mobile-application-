@@ -13,6 +13,19 @@ type EntranceProps = {
   index?: number;
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
+  /**
+   * Skips the fade/rise entirely and renders at rest immediately. Set this
+   * for any card `LazyMount` already deferred: stacking this animation's
+   * own mount-only timer on top of LazyMount's deferred mount is two timing
+   * systems racing each other, and on web that race can leave the card
+   * stuck at `opacity: 0` indefinitely — the exact "two screens of blank
+   * space" failure SPENDLY-717 already fixed for native. That fix's own
+   * lesson — a card holding money figures must never depend on an
+   * animation to become visible — applies here too; LazyMount already
+   * provides the staggered reveal these cards need, so replaying the
+   * animation is redundant as well as risky.
+   */
+  instant?: boolean;
 };
 
 /**
@@ -37,7 +50,10 @@ type EntranceProps = {
  * card at rest from the first frame and never starts at opacity 0.
  */
 export const DashboardEntrance = memo(function DashboardEntrance(props: EntranceProps) {
-  return Platform.OS === "web" ? <FadeInEntrance {...props} /> : <View style={props.style}>{props.children}</View>;
+  if (Platform.OS !== "web" || props.instant) {
+    return <View style={props.style}>{props.children}</View>;
+  }
+  return <FadeInEntrance {...props} />;
 });
 
 function FadeInEntrance({ index = 0, children, style }: EntranceProps) {

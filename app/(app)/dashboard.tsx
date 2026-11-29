@@ -655,7 +655,7 @@ export default function DashboardScreen() {
     /** A row card, deferred like the More card it came from. */
     const lazyCell = (id: MoreCardId, delayMs: number, index: number) => (
       <LazyMount key={id} delayMs={delayMs} minHeight={120}>
-        <DashboardEntrance index={index} style={styles.fill}>
+        <DashboardEntrance index={index} style={styles.fill} instant>
           {renderMoreCard(id, true)}
         </DashboardEntrance>
       </LazyMount>

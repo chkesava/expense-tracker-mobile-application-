@@ -18,8 +18,8 @@
 |---|---|---|---|
 | Story 0 | — (epic setup) | Epic branch, carry over Phase 1 POC, harden the scoped resolver, fix the stale Firebase comment, type-fix the theme adapter, resolver unit tests | Merged to the epic branch (`17128084`) |
 | A | SPENDLY-775 | Component discovery: full Tamagui catalog, component migration plan, Iconoir matrix, design-system first draft (docs only) | Merged to the epic branch (`0b20d3b3`) |
-| B | SPENDLY-776 | Foundation: hardened resolver extraction (done in Story 0), Iconoir install, icon registry, Tamagui provider in the Expense shell | In Progress — [docs/SPENDLY-776-tamagui-foundation.md](SPENDLY-776-tamagui-foundation.md) |
-| C | SPENDLY-777 | Core primitives (Button/Input/Card/Chip/SegmentedControl on Tamagui) + centralized Toast | To Do |
+| B | SPENDLY-776 | Foundation: hardened resolver extraction (done in Story 0), Iconoir install, icon registry, Tamagui provider in the Expense shell | Merged to the epic branch (`8c693569`) |
+| C | SPENDLY-777 | Core primitives (Button/Input/Card/Chip/SegmentedControl on Tamagui) + centralized Toast | In Progress — [docs/SPENDLY-777-tamagui-core-toast.md](SPENDLY-777-tamagui-core-toast.md) |
 | D | SPENDLY-778 | Interactive components: Dialog, Sheet, Menu, Select, Popover, Tooltip, Accordion | To Do |
 | E | SPENDLY-779 | Forms: React Hook Form + Zod integration | To Do |
 | F | SPENDLY-780 | First full screen migration: Settings | To Do |

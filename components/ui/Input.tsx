@@ -4,6 +4,15 @@ import { useTheme } from "@/theme/ThemeProvider";
 import { gluestackSchemeFor } from "@/theme/tokens";
 import { Input as GluestackInput, InputField as GluestackInputField, InputSlot as GluestackInputSlot } from "@/components/ui/input/index";
 import { FormControl as GluestackFormControl, FormControlLabel as GluestackFormControlLabel, FormControlLabelText as GluestackFormControlLabelText, FormControlError as GluestackFormControlError, FormControlErrorText as GluestackFormControlErrorText, FormControlHelper as GluestackFormControlHelper, FormControlHelperText as GluestackFormControlHelperText } from "@/components/ui/form-control/index";
+import { useSpendlyDesignScope } from "./designScope";
+// SPENDLY-777: imported by its virtual module name, resolved per-product by
+// metro.config.js — never `./InputTamagui` directly. Input.tsx is shared by
+// all three products, so a direct import here would statically bundle
+// tamagui into Ganesh/Nutrition even though they never render this branch
+// (Metro bundles by static imports, not the runtime
+// `designScope === "tamagui"` check below). See
+// docs/SPENDLY-777-tamagui-core-toast.md.
+import InputTamagui from "input-tamagui-item";
 
 export type InputProps = TextInputProps & {
   label?: string;
@@ -37,8 +46,30 @@ export function Input({
   ...props
 }: InputProps) {
   const { theme, themeName } = useTheme();
+  const designScope = useSpendlyDesignScope();
   const isInvalid = Boolean(error);
   const isDisabled = editable === false;
+
+  if (designScope === "tamagui") {
+    return (
+      <InputTamagui
+        label={label}
+        error={error}
+        helperText={helperText}
+        leadingIcon={leadingIcon}
+        trailingIcon={trailingIcon}
+        style={style}
+        containerStyle={containerStyle}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        editable={editable}
+        colors={theme.colors}
+        fontFamily={theme.fontFamily.regular}
+        labelFontFamily={theme.fontFamily.medium}
+        {...props}
+      />
+    );
+  }
 
   return (
     <GluestackFormControl isInvalid={isInvalid} isDisabled={isDisabled} style={containerStyle as any}>

@@ -25,7 +25,7 @@ describe("generated icon registry (components/icons/registry.ts)", () => {
   const source = readRegistrySource();
 
   it("declares exactly 219 IconName entries, matching the verified matrix", () => {
-    const iconNameMatch = source.match(/export type IconName =\n([\s\S]+?);\n\n/);
+    const iconNameMatch = source.match(/export type IconName =\r?\n([\s\S]+?);\r?\n\r?\n/);
     expect(iconNameMatch).not.toBeNull();
     const names = [...iconNameMatch![1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
     expect(names.length).toBe(219);
@@ -33,14 +33,14 @@ describe("generated icon registry (components/icons/registry.ts)", () => {
   });
 
   it("gives every IconName a LUCIDE_REGISTRY entry", () => {
-    const block = source.match(/export const LUCIDE_REGISTRY:[^{]+\{([\s\S]+?)\n\};/);
+    const block = source.match(/export const LUCIDE_REGISTRY:[^{]+\{([\s\S]+?)\r?\n\};/);
     expect(block).not.toBeNull();
     const entries = [...block![1].matchAll(/^\s+(\w+):/gm)].map((m) => m[1]);
     expect(entries.length).toBe(219);
   });
 
   it("gives every Expense/shared-scope IconName an ICONOIR_REGISTRY entry (Ganesh-only gaps excepted)", () => {
-    const block = source.match(/export const ICONOIR_REGISTRY:[^{]+\{([\s\S]+?)\n\};/);
+    const block = source.match(/export const ICONOIR_REGISTRY:[^{]+\{([\s\S]+?)\r?\n\};/);
     expect(block).not.toBeNull();
     const entries = [...block![1].matchAll(/^\s+(\w+):/gm)].map((m) => m[1]);
     const ganeshOnlyGaps = ["Ticket", "Inbox", "CircleStop", "HandPlatter"];
