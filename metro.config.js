@@ -151,6 +151,24 @@ const cardTamaguiItemFile = isGaneshOrNutrition
   ? path.resolve(__dirname, "components/ui/CardTamaguiStub.tsx")
   : path.resolve(__dirname, "components/ui/CardTamagui.tsx");
 
+/**
+ * SPENDLY-778. Same pattern, applied from the start this time (the
+ * SPENDLY-777 lesson): components/common/Dialog.tsx is shared by Expense
+ * and one Ganesh consumer (app/(ganesh)/seva/[id].tsx), so its Tamagui
+ * internals must never be a direct, unconditional import either.
+ */
+const dialogTamaguiItemFile = isGaneshOrNutrition
+  ? path.resolve(__dirname, "components/ui/DialogTamaguiStub.tsx")
+  : path.resolve(__dirname, "components/ui/DialogTamagui.tsx");
+
+/**
+ * SPENDLY-778. The highest-risk item in the epic: components/common/
+ * Modal.tsx is shared by all three products (77 consumers). Same pattern.
+ */
+const modalTamaguiItemFile = isGaneshOrNutrition
+  ? path.resolve(__dirname, "components/ui/ModalTamaguiStub.tsx")
+  : path.resolve(__dirname, "components/ui/ModalTamagui.tsx");
+
 config.resolver.extraNodeModules = {
   ...(config.resolver.extraNodeModules || {}),
   "product-splash-overlay": splashOverlayFile,
@@ -158,6 +176,8 @@ config.resolver.extraNodeModules = {
   "button-tamagui-item": buttonTamaguiItemFile,
   "input-tamagui-item": inputTamaguiItemFile,
   "card-tamagui-item": cardTamaguiItemFile,
+  "dialog-tamagui-item": dialogTamaguiItemFile,
+  "modal-tamagui-item": modalTamaguiItemFile,
 };
 
 /**
@@ -198,6 +218,12 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   }
   if (moduleName === "card-tamagui-item") {
     return { type: "sourceFile", filePath: cardTamaguiItemFile };
+  }
+  if (moduleName === "dialog-tamagui-item") {
+    return { type: "sourceFile", filePath: dialogTamaguiItemFile };
+  }
+  if (moduleName === "modal-tamagui-item") {
+    return { type: "sourceFile", filePath: modalTamaguiItemFile };
   }
   // Web has its own implementation and resolves through the same gap.
   if (moduleName === "expo-quick-actions" && platform !== "web") {

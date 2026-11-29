@@ -20,6 +20,12 @@
       ],
       "card-tamagui-item": [
         "./components/ui/CardTamagui.tsx"
+      ],
+      "dialog-tamagui-item": [
+        "./components/ui/DialogTamagui.tsx"
+      ],
+      "modal-tamagui-item": [
+        "./components/ui/ModalTamagui.tsx"
       ]
     }
   },

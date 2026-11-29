@@ -21,6 +21,14 @@ import {
   SPENDLY_DIALOG_MAX_WIDTH,
   sheetPresentationOf,
 } from "@/shared/utils/responsiveLayout";
+import { useSpendlyDesignScope } from "@/components/ui/designScope";
+// SPENDLY-778: imported by its virtual module name, resolved per-product
+// by metro.config.js — never `./ModalTamagui` directly. Modal.tsx is the
+// highest-traffic shared component in the epic (77 consumers across all
+// three products), so a direct import here would statically bundle
+// tamagui into Ganesh/Nutrition even though they never render this branch
+// — see docs/SPENDLY-777-tamagui-core-toast.md.
+import ModalTamagui from "modal-tamagui-item";
 
 export interface ModalProps {
   isOpen: boolean;
@@ -91,6 +99,23 @@ export function Modal({
     resolveMaxHeight(maxHeight, windowHeight),
     windowHeight - keyboardHeight - insets.top - 8,
   );
+  const designScope = useSpendlyDesignScope();
+
+  if (designScope === "tamagui") {
+    return (
+      <ModalTamagui
+        isOpen={isOpen}
+        onClose={onClose}
+        title={title}
+        density={density}
+        footer={footer}
+        asDialog={asDialog}
+        sheetMaxHeight={sheetMaxHeight}
+      >
+        {children}
+      </ModalTamagui>
+    );
+  }
 
   return (
     <GluestackModal
