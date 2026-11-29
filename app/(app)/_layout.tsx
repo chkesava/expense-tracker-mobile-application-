@@ -48,6 +48,7 @@ import { SpendlyDesignScope } from "@/components/ui/designScope";
 import { SpendlyTamaguiProvider } from "@/components/ui/tamagui";
 import { IconSetScope } from "@/components/icons";
 import { ToastSheetHost } from "@/lib/toast";
+import { AppDialogShellHost } from "@/providers/AppDialogProvider";
 
 function AppShellInner() {
   const { settings } = useSettings();
@@ -578,6 +579,22 @@ function ProtectedAppLayout() {
                                 top of it — so SPENDLY-708's sheet-routing
                                 behaviour is unchanged. */}
                             <ToastSheetHost />
+                            {/* SPENDLY-778: same problem/fix as the
+                                ToastSheetHost above — AppDialogProvider
+                                (appDialog.alert/show/actionMenu, 54+ call
+                                sites) is also mounted at the app root,
+                                outside this scope boundary, so its own
+                                Dialog/ActionMenuSheet render could never
+                                see scope === 'tamagui' either. Confirmed
+                                live: a delete-transaction confirm rendered
+                                the legacy Gluestack dialog on an Expense
+                                screen. This host takes over drawing it
+                                while the Expense shell is mounted;
+                                app/payment/[slug].tsx (the one screen
+                                outside this shell that still calls
+                                appDialog) keeps using the root-level
+                                fallback render. */}
+                            <AppDialogShellHost />
                           </LedgerStateProvider>
                         </SetupProgressProvider>
                       </ModalProvider>

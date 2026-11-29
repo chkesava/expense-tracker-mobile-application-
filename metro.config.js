@@ -151,6 +151,16 @@ const cardTamaguiItemFile = isGaneshOrNutrition
   ? path.resolve(__dirname, "components/ui/CardTamaguiStub.tsx")
   : path.resolve(__dirname, "components/ui/CardTamagui.tsx");
 
+/**
+ * SPENDLY-778. Same pattern, applied from the start this time (the
+ * SPENDLY-777 lesson): components/common/Dialog.tsx is shared by Expense
+ * and one Ganesh consumer (app/(ganesh)/seva/[id].tsx), so its Tamagui
+ * internals must never be a direct, unconditional import either.
+ */
+const dialogTamaguiItemFile = isGaneshOrNutrition
+  ? path.resolve(__dirname, "components/common/DialogTamaguiStub.tsx")
+  : path.resolve(__dirname, "components/common/DialogTamagui.tsx");
+
 config.resolver.extraNodeModules = {
   ...(config.resolver.extraNodeModules || {}),
   "product-splash-overlay": splashOverlayFile,
@@ -158,6 +168,7 @@ config.resolver.extraNodeModules = {
   "button-tamagui-item": buttonTamaguiItemFile,
   "input-tamagui-item": inputTamaguiItemFile,
   "card-tamagui-item": cardTamaguiItemFile,
+  "dialog-tamagui-item": dialogTamaguiItemFile,
 };
 
 /**
@@ -198,6 +209,9 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   }
   if (moduleName === "card-tamagui-item") {
     return { type: "sourceFile", filePath: cardTamaguiItemFile };
+  }
+  if (moduleName === "dialog-tamagui-item") {
+    return { type: "sourceFile", filePath: dialogTamaguiItemFile };
   }
   // Web has its own implementation and resolves through the same gap.
   if (moduleName === "expo-quick-actions" && platform !== "web") {
