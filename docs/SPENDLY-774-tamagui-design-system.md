@@ -20,8 +20,8 @@
 | A | SPENDLY-775 | Component discovery: full Tamagui catalog, component migration plan, Iconoir matrix, design-system first draft (docs only) | Merged to the epic branch (`0b20d3b3`) |
 | B | SPENDLY-776 | Foundation: hardened resolver extraction (done in Story 0), Iconoir install, icon registry, Tamagui provider in the Expense shell | Merged to the epic branch (`8c693569`) |
 | C | SPENDLY-777 | Core primitives (Button/Input/Card/Chip/SegmentedControl on Tamagui) + centralized Toast | Merged to the epic branch (`4be60015`) |
-| D | SPENDLY-778 | Interactive components: Dialog, Sheet, Menu, Select, Popover, Tooltip, Accordion | In Progress |
-| E | SPENDLY-779 | Forms: React Hook Form + Zod integration | To Do |
+| D | SPENDLY-778 | Interactive components: Dialog, Sheet, Menu, Select, Popover, Tooltip, Accordion | Merged to the epic branch (`90a23af3`) |
+| E | SPENDLY-779 | Forms: React Hook Form + Zod integration | In Progress |
 | F | SPENDLY-780 | First full screen migration: Settings | To Do |
 | G1 | SPENDLY-781 | Icon migration: navigation & chrome | To Do |
 | G2 | SPENDLY-782 | Icon migration: dashboard | To Do |
