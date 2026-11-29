@@ -22,7 +22,10 @@
         "./components/ui/CardTamagui.tsx"
       ],
       "dialog-tamagui-item": [
-        "./components/common/DialogTamagui.tsx"
+        "./components/ui/DialogTamagui.tsx"
+      ],
+      "modal-tamagui-item": [
+        "./components/ui/ModalTamagui.tsx"
       ]
     }
   },

@@ -9,7 +9,7 @@ import type { ReactNode } from "react";
 import { AlertDialog, Button as TamaguiButtonFrame, ButtonText as TamaguiButtonText, XStack, YStack } from "tamagui";
 
 import { useTheme } from "@/theme/ThemeProvider";
-import type { DialogAction } from "./Dialog";
+import type { DialogAction } from "@/components/common/Dialog";
 
 export interface DialogTamaguiProps {
   isOpen: boolean;

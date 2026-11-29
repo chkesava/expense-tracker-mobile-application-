@@ -158,8 +158,16 @@ const cardTamaguiItemFile = isGaneshOrNutrition
  * internals must never be a direct, unconditional import either.
  */
 const dialogTamaguiItemFile = isGaneshOrNutrition
-  ? path.resolve(__dirname, "components/common/DialogTamaguiStub.tsx")
-  : path.resolve(__dirname, "components/common/DialogTamagui.tsx");
+  ? path.resolve(__dirname, "components/ui/DialogTamaguiStub.tsx")
+  : path.resolve(__dirname, "components/ui/DialogTamagui.tsx");
+
+/**
+ * SPENDLY-778. The highest-risk item in the epic: components/common/
+ * Modal.tsx is shared by all three products (77 consumers). Same pattern.
+ */
+const modalTamaguiItemFile = isGaneshOrNutrition
+  ? path.resolve(__dirname, "components/ui/ModalTamaguiStub.tsx")
+  : path.resolve(__dirname, "components/ui/ModalTamagui.tsx");
 
 config.resolver.extraNodeModules = {
   ...(config.resolver.extraNodeModules || {}),
@@ -169,6 +177,7 @@ config.resolver.extraNodeModules = {
   "input-tamagui-item": inputTamaguiItemFile,
   "card-tamagui-item": cardTamaguiItemFile,
   "dialog-tamagui-item": dialogTamaguiItemFile,
+  "modal-tamagui-item": modalTamaguiItemFile,
 };
 
 /**
@@ -212,6 +221,9 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   }
   if (moduleName === "dialog-tamagui-item") {
     return { type: "sourceFile", filePath: dialogTamaguiItemFile };
+  }
+  if (moduleName === "modal-tamagui-item") {
+    return { type: "sourceFile", filePath: modalTamaguiItemFile };
   }
   // Web has its own implementation and resolves through the same gap.
   if (moduleName === "expo-quick-actions" && platform !== "web") {
