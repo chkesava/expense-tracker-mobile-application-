@@ -46,14 +46,25 @@ Added to `components/ui/primitives/` (Tamagui-only, no legacy twin — same prec
 - Several props (`enterStyle`/`exitStyle` on Popover/Tooltip/Accordion.Content, `iconAfter`/`index` on Select.Trigger/Item, `style`/`zIndex` on Select.Content) aren't available on these component types under strict typing without the compiler — same class of issue as `DialogTamagui.tsx`/`ModalTamagui.tsx`'s earlier `enterStyle`/`exitStyle` fixes. Dropped rather than cast around; no animation on open/close for these four, matching the "no compiler" constraint already documented for the whole epic.
 - Verified via `npx tsc -p tsconfig.json --noEmit` only (0 errors) — consistent with Stage C's own precedent for primitives with zero live consumers yet (Badge/Avatar/etc. were typecheck-only verified too, for the same reason).
 
+### Catalog INVESTIGATE items — resolved
+
+`docs/ui-modernization/TAMAGUI_FULL_COMPONENT_CATALOG.md` had already decided these, not left genuinely open — re-read before guessing at a use case:
+
+| Item | Catalog decision | Action taken |
+|---|---|---|
+| `Collapsible` | **ADOPT**, Stage D — a single expand/collapse region where `Accordion`'s multi-section semantics are overkill (e.g. "show more") | New primitive, `components/ui/primitives/Collapsible.tsx` |
+| `Slider` | **ADOPT**, Stage D — real fit for budget/goal amount sliders | New primitive, `Slider.tsx` (single-value; Tamagui's own is range-capable via a value array — widen this, don't duplicate it, if a range need shows up) |
+| `ToggleGroup` | **ADOPT**, Stage D — noted as a replacement *candidate* for `ui/SegmentedControl`/`RangeSegmentedControl` | New primitive, `ToggleGroup.tsx`, **available for a future screen, not a forced replacement**: both existing components are already plain `Pressable`+`StyleSheet` with fully Spendly-specific logic and no Gluestack dependency (the same reason Stage C deferred converting them) — across 89+13 files, with no engine-swap benefit. Converting them now would be exactly the "parallel system without a demonstrated need" CLAUDE.md warns against. |
+| `Group` (`XGroup`/`YGroup`) | **ADOPT**, Stage D — merges adjacent children's corners for a segmented-control-style visual | New primitive, `Group.tsx`, same "available, not forced" note as `ToggleGroup` |
+| `ListItem` | **ADOPT**, but explicitly **Stage F+** in the catalog, not D | Correctly out of scope for this stage; revisit once a Stage F+ screen needs the "icon/title/subtitle/trailing/chevron" row pattern |
+| `LinearGradient` | **SKIP** — Spendly already uses `expo-linear-gradient` directly (15 files); adopting Tamagui's own in parallel would be two gradient implementations for no benefit | No action; correctly a non-issue |
+
+Collapsible/Slider/ToggleGroup/Group verified via `npx tsc -p tsconfig.json --noEmit` only (0 errors) — same precedent as Select/Popover/Tooltip/Accordion: new primitives with no live consumer yet.
+
 ## Verification
 
 - `npx tsc -p tsconfig.json --noEmit`: 0 errors.
 - `npm test`: 674 files / 9314 tests, all green (no flakes this run).
 - Real-browser verification (headless Playwright, seeded local emulator) for every item with a live consumer: Dialog, Modal (both branches), ActionMenuSheet. 0 console errors across all of them.
 
-## Remaining for this stage
-
-- Catalog INVESTIGATE items (Collapsible, Slider, ToggleGroup, ListItem, Group, LinearGradient) — adopt where warranted. Not yet reviewed against real Spendly screens; deferring rather than guessing at a use case.
-
-Stopping here to report the stage's core work (Dialog, Modal, ActionMenuSheet, new primitives) before deciding on the INVESTIGATE catalog items.
+Stage D's core scope (Dialog, Modal, ActionMenuSheet, all catalog items the plan called for) is complete. Awaiting approval to merge into the epic branch and start Stage E (Forms).
