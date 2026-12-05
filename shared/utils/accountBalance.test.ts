@@ -270,6 +270,37 @@ describe("account activity ledger", () => {
   });
 });
 
+describe("savings-interest credit entries in the ledger (SPENDLY-801)", () => {
+  it("sums an interest_credit entry into the balance exactly like any other credit, and flags it distinctly", () => {
+    const account: Account = {
+      id: "bank-1",
+      name: "Bank",
+      typeId: "bank-type",
+      openingBalance: 1000,
+      balanceInitialized: true,
+      balanceAsOfDate: "2026-06-01",
+    };
+    const entries = [
+      {
+        id: "interest_bank-1_2026-06-02",
+        accountId: "bank-1",
+        amount: 12.5,
+        direction: "credit" as const,
+        date: "2026-06-02",
+        source: "interest_credit" as const,
+      },
+    ];
+
+    expect(computeBankBalance(account, [], [], [], entries)).toBe(1012.5);
+
+    const activities = buildAccountActivities(account, "Bank", [], [], [], entries);
+    const row = activities.find((a) => a.id === "entry-interest_bank-1_2026-06-02");
+    expect(row?.isInterestCredit).toBe(true);
+    expect(row?.isManualEntry).toBe(false);
+    expect(row?.note).toBe("Interest credit");
+  });
+});
+
 describe("editing a transaction from the details screen", () => {
   const bank: Account = {
     id: "bank-1",

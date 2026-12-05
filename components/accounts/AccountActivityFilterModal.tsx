@@ -45,6 +45,7 @@ const SPECIAL_OPTIONS: Array<{
   { id: "refunds", label: "Refunds & cashback" },
   { id: "investments", label: "Investments" },
   { id: "bills", label: "Bills & payments" },
+  { id: "interest", label: "Interest credits" },
 ];
 
 const STATUS_LABELS: Record<AccountActivityStatus, string> = {

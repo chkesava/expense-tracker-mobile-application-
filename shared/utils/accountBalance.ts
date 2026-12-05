@@ -18,6 +18,7 @@ import { postingSortMs, resolveActivityClockTime } from "./activityDisplay";
 import { effectiveBalanceAsOfDate } from "./accountBaseline";
 import { getAccountKind } from "./accountKind";
 import { isGroupFundEntrySource } from "./groupFundModel";
+import { isInterestCreditEntrySource } from "./accountEntrySources";
 import {
   buildCreditCardLedger,
   oldestOpenStatement,
@@ -507,19 +508,26 @@ export function buildAccountActivities(
       source: i.source,
       linkedIncomeId: i.id,
     })),
-    ...accountEntries.map((entry) => ({
-      id: `entry-${entry.id}`,
-      date: entry.date,
-      time: resolveActivityClockTime(undefined, entry.createdAt),
-      amount: entry.amount,
-      type: entry.direction,
-      note:
-        entry.note ||
-        (entry.direction === "credit" ? "Manual funds added" : "Manual account debit"),
-      linkedAccountEntryId: entry.id,
-      isManualEntry: !entry.linkedSplitId && !isGroupFundEntrySource(entry.source),
-      isGroupFund: isGroupFundEntrySource(entry.source) || undefined,
-    })),
+    ...accountEntries.map((entry) => {
+      const interestCredit = isInterestCreditEntrySource(entry.source);
+      return {
+        id: `entry-${entry.id}`,
+        date: entry.date,
+        time: resolveActivityClockTime(undefined, entry.createdAt),
+        amount: entry.amount,
+        type: entry.direction,
+        note:
+          entry.note ||
+          (interestCredit
+            ? "Interest credit"
+            : entry.direction === "credit" ? "Manual funds added" : "Manual account debit"),
+        linkedAccountEntryId: entry.id,
+        isManualEntry:
+          !entry.linkedSplitId && !isGroupFundEntrySource(entry.source) && !interestCredit,
+        isGroupFund: isGroupFundEntrySource(entry.source) || undefined,
+        isInterestCredit: interestCredit || undefined,
+      };
+    }),
     ...outgoingPayments.map((p) => ({
       id: p.id,
       date: p.date,

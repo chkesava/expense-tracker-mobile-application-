@@ -66,6 +66,16 @@ describe("activityDisplay", () => {
     ).toBe("Health");
   });
 
+  it("labels a savings-interest credit distinctly from a manual adjustment (SPENDLY-801)", () => {
+    expect(
+      activitySubtypeLabel({
+        type: "credit",
+        isInterestCredit: true,
+        isManualEntry: false,
+      })
+    ).toBe("Interest credit");
+  });
+
   it("uses a personal-account subtitle for bank-like accounts", () => {
     expect(accountKindSubtitle(false, "Bank")).toBe("Personal Account");
     expect(accountKindSubtitle(true, "Credit Card")).toBe("Credit Card");

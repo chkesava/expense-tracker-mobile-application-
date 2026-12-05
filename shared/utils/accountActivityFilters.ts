@@ -6,7 +6,7 @@ import type {
 } from "@/shared/types/expense";
 
 export type AccountActivityKind = "all" | "income" | "expense" | "transfers";
-export type AccountActivitySpecialKind = "refunds" | "investments" | "bills";
+export type AccountActivitySpecialKind = "refunds" | "investments" | "bills" | "interest";
 export type AccountActivityStatus = "audited" | "unaudited";
 
 export interface AccountActivityFilters {
@@ -41,6 +41,8 @@ export interface FilterableAccountActivity {
   isRefund: boolean;
   isInvestment: boolean;
   isBill: boolean;
+  /** SPENDLY-801: a server-posted daily interest credit on a savings account. */
+  isInterestCredit: boolean;
   /**
    * SPENDLY-109 — precomputed search haystack. Optional: when absent
    * `buildAccountActivitySearchText` computes it on demand, which is what the
@@ -130,7 +132,7 @@ export function classifyActivitySpecials(args: {
   expense?: Expense;
   income?: Income;
   entry?: AccountEntry;
-}): { isRefund: boolean; isInvestment: boolean; isBill: boolean } {
+}): { isRefund: boolean; isInvestment: boolean; isBill: boolean; isInterestCredit: boolean } {
   const { activity, expense, income, entry } = args;
   const terms = [
     normalized(activity.source),
@@ -169,6 +171,7 @@ export function classifyActivitySpecials(args: {
           "credit card payment",
         ])
     ),
+    isInterestCredit: Boolean(activity.isInterestCredit),
   };
 }
 
@@ -222,6 +225,7 @@ function selectedSpecialMatches(
   return selected.some((kind) => {
     if (kind === "refunds") return record.isRefund;
     if (kind === "investments") return record.isInvestment;
+    if (kind === "interest") return record.isInterestCredit;
     return record.isBill;
   });
 }
