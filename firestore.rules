@@ -1106,14 +1106,21 @@ service cloud.firestore {
         allow read: if isOwner(uid);
         // SPENDLY-684: a group-fund leg is undone by a reversal, never edited
         // or deleted, so the fund and the account can't drift apart.
+        // SPENDLY-801: an interest credit is server-only and append-only —
+        // only the Admin SDK job may write it (it bypasses rules entirely);
+        // the client, owner included, must never create, edit or delete one.
         allow delete: if isOwner(uid)
-          && !(resource.data.get('source', '') in groupFundEntrySources());
+          && !(resource.data.get('source', '') in groupFundEntrySources())
+          && resource.data.get('source', '') != 'interest_credit';
         allow create: if isOwner(uid) && personalMoneyWellFormed()
           && (!(request.resource.data.get('source', '') in groupFundEntrySources())
-              || groupFundEntryLinked(id));
+              || groupFundEntryLinked(id))
+          && request.resource.data.get('source', '') != 'interest_credit';
         allow update: if isOwner(uid) && personalMoneyWellFormed()
           && !(resource.data.get('source', '') in groupFundEntrySources())
-          && !(request.resource.data.get('source', '') in groupFundEntrySources());
+          && !(request.resource.data.get('source', '') in groupFundEntrySources())
+          && resource.data.get('source', '') != 'interest_credit'
+          && request.resource.data.get('source', '') != 'interest_credit';
       }
       match /accountPayments/{id} {
         allow read, delete: if isOwner(uid);
@@ -1542,7 +1549,11 @@ service cloud.firestore {
           && optionalBoundedNumber(d, 'oldestOpenRemaining')
           && optionalBoundedNonNeg(d, 'openingBalance')
           && (!d.keys().hasAny(['balanceVersion']) || d.balanceVersion is number)
-          && (!d.keys().hasAny(['summaryVersion']) || d.summaryVersion is number);
+          && (!d.keys().hasAny(['summaryVersion']) || d.summaryVersion is number)
+          // SPENDLY-801: daily interest crediting settings.
+          && optionalBoundedNonNeg(d, 'annualInterestRate')
+          && optionalYmd(d, 'interestEffectiveStartDate')
+          && (!d.keys().hasAny(['interestEnabled']) || d.interestEnabled is bool);
       }
 
       match /accounts/{accountId} {

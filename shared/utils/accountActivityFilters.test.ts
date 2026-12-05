@@ -209,6 +209,25 @@ describe("account activity filters", () => {
     );
   });
 
+  it("classifies a savings-interest credit as 'other', never a transfer or income (SPENDLY-801)", () => {
+    const interestCredit: AccountActivity = {
+      id: "interest",
+      date: "2026-09-08",
+      amount: 12.5,
+      type: "credit",
+      isInterestCredit: true,
+      isManualEntry: false,
+      runningBalance: 100_012.5,
+    };
+    const [record] = enrichAccountActivities([interestCredit], [], [], []);
+    const filters = createEmptyAccountActivityFilters();
+    filters.specialKinds = ["interest"];
+
+    expect(record.kind).toBe("other");
+    expect(record.isInterestCredit).toBe(true);
+    expect(applyAccountActivityFilters([record], filters)).toEqual([record]);
+  });
+
   it("filters by counterparty and ignores invalid numeric bounds", () => {
     const filters = createEmptyAccountActivityFilters();
     filters.counterparties = ["Savings"];

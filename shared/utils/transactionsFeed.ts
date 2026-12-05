@@ -85,6 +85,7 @@ export function transferRecords(
         isRefund: false,
         isInvestment: false,
         isBill: false,
+        isInterestCredit: false,
         searchText: [transfer.note, fromName, toName, "transfer", transfer.date].filter(Boolean).join(" ").toLowerCase(),
       };
     });

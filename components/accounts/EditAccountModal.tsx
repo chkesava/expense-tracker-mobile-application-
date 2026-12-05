@@ -7,7 +7,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { Banknote, Check, CreditCard } from "lucide-react-native";
+import { Banknote, Check, CreditCard, PiggyBank } from "lucide-react-native";
 
 import { InstitutionSearchField } from "@/components/accounts/InstitutionSearchField";
 import { CurrencyPrefix } from "@/components/common/CurrencyPrefix";
@@ -49,7 +49,7 @@ import { haptic } from "@/lib/haptics";
 import { DateField } from "@/components/common/DateField";
 import { ACCOUNT_COLORS, ACCOUNT_COLOR_INK, type AutopayAmountMode } from "@/shared/types/expense";
 import { LeadDaysChips } from "@/components/lowBalance/LeadDaysChips";
-import { ChipRow } from "@/components/settings/SettingsControls";
+import { ChipRow, RowSwitch } from "@/components/settings/SettingsControls";
 import { useSettings } from "@/providers/SettingsProvider";
 import { isAutopayAmountMode, isValidLeadDays } from "@/shared/utils/lowBalanceAlerts";
 
@@ -87,6 +87,10 @@ export function EditAccountModal({
   const [accountNumber, setAccountNumber] = useState("");
   const [creditLimit, setCreditLimit] = useState("");
   const [billGenerationDay, setBillGenerationDay] = useState("");
+  // SPENDLY-801: daily interest crediting (savings_account/salary_account only).
+  const [interestEnabled, setInterestEnabled] = useState(false);
+  const [annualInterestRate, setAnnualInterestRate] = useState("");
+  const [interestEffectiveStartDate, setInterestEffectiveStartDate] = useState("");
   const [color, setColor] = useState<string>(ACCOUNT_COLORS[0]);
   const [denominations, setDenominations] = useState<Record<string, string>>({});
   // SPENDLY-798: card autopay. Alerts only; Spendly never pays the bill.
@@ -134,6 +138,11 @@ export function EditAccountModal({
           ? String(account.billGenerationDay)
           : ""
       );
+      setInterestEnabled(account.interestEnabled === true);
+      setAnnualInterestRate(
+        account.annualInterestRate !== undefined ? String(account.annualInterestRate) : ""
+      );
+      setInterestEffectiveStartDate(account.interestEffectiveStartDate || "");
       setColor(account.color || ACCOUNT_COLORS[0]);
       const counts = account.cashDenominations || {};
       setDenominations(
@@ -159,6 +168,9 @@ export function EditAccountModal({
       setAccountNumber("");
       setCreditLimit("");
       setBillGenerationDay("");
+      setInterestEnabled(false);
+      setAnnualInterestRate("");
+      setInterestEffectiveStartDate("");
       setColor(ACCOUNT_COLORS[0]);
       setDenominations({});
       setAutopayFrom("");
@@ -175,6 +187,9 @@ export function EditAccountModal({
   const accountTypeId = canonicalAccountTypeId(selectedTypeName);
   const isCreditCard = getAccountKind(selectedTypeName) === "credit";
   const isCash = accountTypeId === "cash";
+  // SPENDLY-801: only a savings_account/salary_account catalog type is eligible.
+  const catalogId = matchCatalogEntry(selectedTypeName).id;
+  const isInterestEligible = catalogId === "savings_account" || catalogId === "salary_account";
   // Accounts a card's autopay can debit: anything but a card, never this one.
   const payingAccounts = useMemo(
     () =>
@@ -274,6 +289,15 @@ export function EditAccountModal({
             return Math.min(31, Math.max(1, parseInt(raw, 10) || 1));
           })()
         : undefined;
+      // SPENDLY-801: omit entirely when the account isn't eligible, so a type
+      // change never silently enables interest on a non-savings account.
+      const interestExtras = isInterestEligible
+        ? {
+            interestEnabled,
+            annualInterestRate: parseFloat(annualInterestRate) || 0,
+            interestEffectiveStartDate: interestEffectiveStartDate.trim() || "",
+          }
+        : {};
 
       const trimmedBaseline = balanceAsOfDate.trim();
       const last4 = normalizeLast4(accountNumber);
@@ -294,6 +318,7 @@ export function EditAccountModal({
         accountTypeId,
         creditLimit: parsedLimit,
         billGenerationDay: parsedBillDay,
+        ...interestExtras,
         color,
         ...(parsedDenominations ? { cashDenominations: parsedDenominations } : {}),
         // SPENDLY-798: null clears a link; non-cards leave the fields alone.
@@ -701,6 +726,69 @@ export function EditAccountModal({
                   ? ` — doesn't match the account balance (₹${denominationBalance.toLocaleString("en-IN")}). This won't block saving.`
                   : ""}
               </Text>
+            ) : null}
+          </View>
+        ) : null}
+
+        {isInterestEligible ? (
+          <View style={[styles.creditCardBox, { borderColor: theme.colors.border }]}>
+            <View style={styles.creditHeader}>
+              <PiggyBank size={18} color={theme.colors.primary} />
+              <Text
+                style={{
+                  fontWeight: "700",
+                  fontSize: theme.typography.sm,
+                  color: theme.colors.foreground,
+                }}
+              >
+                Interest Settings
+              </Text>
+            </View>
+
+            <RowSwitch
+              label="Daily interest crediting"
+              description="Spendly posts an estimated daily credit based on the rate below. This is never a bank-confirmed rate — check your passbook or statement for the real figure."
+              value={interestEnabled}
+              onValueChange={setInterestEnabled}
+            />
+
+            {interestEnabled ? (
+              <>
+                <View style={{ gap: 6 }}>
+                  <Text
+                    style={[
+                      styles.label,
+                      { color: theme.colors.foreground, fontSize: theme.typography.xs },
+                    ]}
+                  >
+                    Annual Interest Rate (%)
+                  </Text>
+                  <Input
+                    value={annualInterestRate}
+                    onChangeText={setAnnualInterestRate}
+                    keyboardType="decimal-pad"
+                    placeholder="e.g. 6"
+                  />
+                </View>
+
+                <View style={{ gap: 6 }}>
+                  <Text
+                    style={[
+                      styles.label,
+                      { color: theme.colors.foreground, fontSize: theme.typography.xs },
+                    ]}
+                  >
+                    Effective From
+                  </Text>
+                  <DateField
+                    value={interestEffectiveStartDate}
+                    onChange={setInterestEffectiveStartDate}
+                    placeholder="Not set"
+                    accessibilityLabel="Interest effective start date"
+                    helperText="No interest accrues before this date."
+                  />
+                </View>
+              </>
             ) : null}
           </View>
         ) : null}

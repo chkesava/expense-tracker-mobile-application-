@@ -165,6 +165,11 @@ export const READ_MODEL_TABLES: TableSpec[] = [
       f("statement_due", "statementDue", "money"),
       f("unbilled_spend", "unbilledSpend", "money"),
       f("balance_reconciliation_status", "balanceReconciliationStatus", "text"),
+      // SPENDLY-801: daily interest crediting for eligible savings accounts.
+      f("interest_enabled", "interestEnabled", "boolean"),
+      f("annual_interest_rate", "annualInterestRate", "decimal"),
+      f("interest_effective_start_date", "interestEffectiveStartDate", "date"),
+      f("last_interest_credited_date", "lastInterestCreditedDate", "date"),
     ],
   },
   { table: "account_types", collection: "accountTypes", fields: [f("name", "name", "text")] },

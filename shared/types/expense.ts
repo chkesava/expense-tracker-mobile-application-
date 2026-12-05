@@ -153,6 +153,16 @@ export interface Account {
   /** Low-balance alert lead days for this card; missing/null uses the default. */
   autopayLeadDays?: number | null;
 
+  // -- SPENDLY-801: daily interest crediting for eligible savings accounts --
+  /** Only meaningful when the account's catalog type is savings_account/salary_account. */
+  interestEnabled?: boolean;
+  /** Annual rate, percent, e.g. 6 for 6%. Must be > 0 for the job to credit it. */
+  annualInterestRate?: number;
+  /** First day interest can accrue (ymd). No credit before this date. */
+  interestEffectiveStartDate?: string;
+  /** Job bookmark, analogous to Investment.lastInterestCreditedDate. Not client-write-guarded, same as that field. */
+  lastInterestCreditedDate?: string | null;
+
   /** Legacy mask / last4 storage. Prefer `last4` for matching. */
   accountNumber?: string;
   color?: string;
@@ -250,7 +260,12 @@ export type AccountEntrySource =
   | "group_fund_contribution"
   | "group_fund_payout"
   | "group_fund_move"
-  | "group_fund_reversal";
+  | "group_fund_reversal"
+  /**
+   * SPENDLY-801: a server-posted daily interest credit on a savings account.
+   * Append-only; only the Admin SDK job may write it, never the client.
+   */
+  | "interest_credit";
 
 /** Manual account adjustment entry for non-credit account tracking */
 export interface AccountEntry {
@@ -422,6 +437,11 @@ export interface AccountActivity {
   isReceivable?: boolean;
   /** Collection against money lent. Never ordinary income. */
   isReceivableRepayment?: boolean;
+  /**
+   * SPENDLY-801: a server-posted daily interest credit on a savings account.
+   * Never a manual entry; presentation must keep it distinct from both.
+   */
+  isInterestCredit?: boolean;
   counterpartyName?: string;
   runningBalance?: number;
 }

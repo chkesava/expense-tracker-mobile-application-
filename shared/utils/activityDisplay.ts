@@ -143,6 +143,7 @@ export function activitySubtypeLabel(
     | "isLoanRepayment"
     | "isReceivable"
     | "isReceivableRepayment"
+    | "isInterestCredit"
     | "category"
     | "source"
     | "counterpartyName"
@@ -155,6 +156,10 @@ export function activitySubtypeLabel(
   if (activity.isCashback) return "Cashback";
   if (activity.isBillPayment) return "Bill payment";
   if (activity.isGroupFund) return "Group fund";
+  // Before isManualEntry: buildAccountActivities already excludes an interest
+  // credit from isManualEntry, but checking it explicitly here keeps this
+  // label correct even if a caller builds its own AccountActivity-shaped row.
+  if (activity.isInterestCredit) return "Interest credit";
   if (activity.isManualEntry) return "Adjustment";
   if (activity.isBorrowing) return "Borrowing";
   if (activity.isLoanRepayment) return "Loan repayment";
