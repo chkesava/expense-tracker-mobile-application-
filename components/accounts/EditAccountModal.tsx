@@ -41,6 +41,7 @@ import {
   cashDenominationTotal,
 } from "@/shared/utils/cashDenominations";
 import { getAccountTypeIcon } from "@/components/accounts/accountTypeIcons";
+import { savingsInterestToggleError } from "@/shared/utils/accountEntrySources";
 import { effectiveBalanceAsOfDate } from "@/shared/utils/accountBaseline";
 import { formatDateKey } from "@/shared/utils/dates";
 import { useTheme } from "@/theme/ThemeProvider";
@@ -274,6 +275,23 @@ export function EditAccountModal({
     if (!trimmedName) {
       toast.error("Display name is required");
       return;
+    }
+
+    // SPENDLY-801: the daily-interest job silently skips an account whose
+    // rate is zero/blank or whose effective date is unset (it is not a bug,
+    // it is the documented eligibility gate) — but saving a toggle that can
+    // never actually credit anything with no feedback looks like a broken
+    // feature. Block the save instead, same pattern as the checks above.
+    if (isInterestEligible) {
+      const interestError = savingsInterestToggleError(
+        interestEnabled,
+        annualInterestRate,
+        interestEffectiveStartDate
+      );
+      if (interestError) {
+        toast.error(interestError);
+        return;
+      }
     }
 
     setSaving(true);
