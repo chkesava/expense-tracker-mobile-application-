@@ -7,6 +7,7 @@ import {
   AppState,
   type AppStateStatus,
   PanResponder,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -106,13 +107,29 @@ export function PrivacyLock({ children }: { children: ReactNode }) {
     privacySession.markUnlocked({ duress });
   }, []);
 
-  // Auto-prompt biometrics once when lock appears
+  const lockoutTimeLeftRef = useRef(lockoutTimeLeft);
   useEffect(() => {
+    lockoutTimeLeftRef.current = lockoutTimeLeft;
+  }, [lockoutTimeLeft]);
+
+  /**
+   * Tries the biometric prompt once per lock — but only while the app/tab is
+   * actually in the foreground. Locking can happen while the user isn't
+   * looking at the screen (the app-switch lock arms right as the app
+   * backgrounds; an inactivity timer keeps running in a hidden web tab), and
+   * prompting then would pop a Windows Hello/Touch ID dialog nobody is there
+   * to answer — worse, it burned the one-shot guard, so nothing happened
+   * when the user actually came back. `AppState.currentState` is checked
+   * fresh on every call rather than captured as a dependency, since this also
+   * runs from the AppState listener itself.
+   */
+  const attemptAutoBiometric = useCallback(() => {
     if (
-      !isLocked ||
+      !isLockedRef.current ||
       !isRegistered ||
       hasAttemptedAutoBiometric.current ||
-      lockoutTimeLeft > 0
+      lockoutTimeLeftRef.current > 0 ||
+      AppState.currentState !== "active"
     ) {
       return;
     }
@@ -121,7 +138,14 @@ export function PrivacyLock({ children }: { children: ReactNode }) {
       const success = await authenticate();
       if (success) completeUnlock(false);
     })();
-  }, [isLocked, isRegistered, authenticate, lockoutTimeLeft, completeUnlock]);
+  }, [isRegistered, authenticate, completeUnlock]);
+
+  // Covers the case where the screen loads already locked (e.g. a web
+  // refresh) — the app-switch/background→foreground case is covered by the
+  // AppState listener below instead.
+  useEffect(() => {
+    attemptAutoBiometric();
+  }, [isLocked, attemptAutoBiometric]);
 
   // Inactivity + AppState (app switch)
   useEffect(() => {
@@ -151,6 +175,7 @@ export function PrivacyLock({ children }: { children: ReactNode }) {
       }
       if (next === "active") {
         resetInactivity();
+        attemptAutoBiometric();
       }
     };
 
@@ -166,6 +191,7 @@ export function PrivacyLock({ children }: { children: ReactNode }) {
     settings.inactivityTimeout,
     settings.lockOnAppSwitch,
     lockApp,
+    attemptAutoBiometric,
   ]);
 
   const panResponder = useRef(
@@ -239,6 +265,31 @@ export function PrivacyLock({ children }: { children: ReactNode }) {
     void triggerTapHaptic();
     setPinInput((prev) => prev.slice(0, -1));
   };
+
+  // Web only: the keypad is a grid of Pressables, not a focusable input, so a
+  // physical keyboard produced no PIN entry at all unless a key was first
+  // clicked with the mouse. A document-level listener while the lock overlay
+  // is up covers typing without needing to focus anything. Re-runs every
+  // render so handlePinClick/handleDelete always close over the current
+  // pinInput/error state (neither is memoized).
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    if (!ready || !isLocked || lockoutTimeLeft > 0) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key >= "0" && e.key <= "9") {
+        e.preventDefault();
+        handlePinClick(e.key);
+      } else if (e.key === "Backspace") {
+        e.preventDefault();
+        handleDelete();
+      }
+    };
+
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  });
 
   const handleBiometricUnlock = async () => {
     if (lockoutTimeLeft > 0) return;

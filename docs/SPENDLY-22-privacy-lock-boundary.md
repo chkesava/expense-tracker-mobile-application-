@@ -263,7 +263,14 @@ is no emulator harness for SecureStore or the Keystore in this repo:
 4. **The legacy fields still exist** in `UserSettings` because the migration
    reads them. Removing them, and denying them in `firestore.rules`, is a
    follow-up once the migration has rolled out.
-5. **Web storage is not hardware-backed.**
+5. **Web storage is not hardware-backed.** The PIN hash and the WebAuthn
+   credential ID both live in `localStorage`, readable by any script on the
+   origin. The WebAuthn *signing* itself does happen inside the OS/browser's
+   secure enclave (Windows Hello, Touch ID) when a platform authenticator is
+   available — only the ID that points at it is unprotected JS-side state.
+   WebAuthn also requires a secure context (HTTPS, or `localhost`); a dev
+   server reached over plain HTTP on a LAN IP will correctly show biometrics
+   as unavailable.
 6. **A corrupted vault reads as "no PIN"** rather than throwing. The app starts
    rather than bricking; the cost is that the lock is silently off until the
    user notices.

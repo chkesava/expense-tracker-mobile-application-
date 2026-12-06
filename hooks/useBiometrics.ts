@@ -1,53 +1,113 @@
 /**
- * Device biometrics via expo-local-authentication.
- * Enrollment flag stored in SecureStore (key: vault_biometric_id).
+ * Device biometrics: expo-local-authentication on native, WebAuthn platform
+ * authenticator (Windows Hello / Touch ID) on web.
+ * Enrollment flag stored in SecureStore (native) / localStorage (web) under
+ * key: vault_biometric_id. On web the value is the WebAuthn credential ID
+ * rather than a sentinel, since authenticate() needs it to build
+ * allowCredentials — see lib/webAuthn.web.ts.
+ *
+ * `isSupported`/`isRegistered` live in a module-level store (the
+ * `lib/syncStatusStore.ts` pattern), not component state: `PrivacyLock` stays
+ * mounted for the whole app session and reads this hook once at startup,
+ * while `PrivacySection` reads it again inside Settings. A plain `useState`
+ * per call site meant enabling biometrics in Settings never reached the
+ * already-mounted lock screen's own copy of `isRegistered` until a full
+ * reload. `useSyncExternalStore` fixes that: every consumer re-renders off
+ * the same value.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 import * as LocalAuthentication from "expo-local-authentication";
 import * as SecureStore from "expo-secure-store";
 import { logError } from "@/lib/errors";
+import { secureKeyValue } from "@/lib/secureKeyValue";
+import * as webAuthn from "@/lib/webAuthn";
 
 const BIOMETRIC_KEY = "vault_biometric_id";
-// expo-local-authentication/expo-secure-store have no web hardware to back
-// them — their web stubs already fail safely (hasHardwareAsync() -> false,
-// SecureStore calls reject), this just skips the calls outright so nothing
-// logs spurious errors on the public web pages.
-const SUPPORTED = Platform.OS !== "web";
+const IS_WEB = Platform.OS === "web";
+
+let isSupportedState = false;
+let isRegisteredState = false;
+const listeners = new Set<() => void>();
+
+function notify() {
+  listeners.forEach((listener) => listener());
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getSupportedSnapshot(): boolean {
+  return isSupportedState;
+}
+
+function getRegisteredSnapshot(): boolean {
+  return isRegisteredState;
+}
+
+function setSupported(value: boolean) {
+  if (isSupportedState === value) return;
+  isSupportedState = value;
+  notify();
+}
+
+function setRegistered(value: boolean) {
+  if (isRegisteredState === value) return;
+  isRegisteredState = value;
+  notify();
+}
+
+async function refreshStatus() {
+  try {
+    if (IS_WEB) {
+      const available = await webAuthn.isPlatformAuthenticatorAvailable();
+      setSupported(available);
+
+      const stored = await secureKeyValue.getItem(BIOMETRIC_KEY);
+      setRegistered(Boolean(stored));
+      return;
+    }
+
+    const hasHardware = await LocalAuthentication.hasHardwareAsync();
+    const enrolled = await LocalAuthentication.isEnrolledAsync();
+    setSupported(hasHardware && enrolled);
+
+    const stored = await SecureStore.getItemAsync(BIOMETRIC_KEY);
+    setRegistered(Boolean(stored));
+  } catch {
+    setSupported(false);
+    setRegistered(false);
+  }
+}
 
 export function useBiometrics() {
-  const [isSupported, setIsSupported] = useState(false);
-  const [isRegistered, setIsRegistered] = useState(false);
+  const isSupported = useSyncExternalStore(subscribe, getSupportedSnapshot, getSupportedSnapshot);
+  const isRegistered = useSyncExternalStore(subscribe, getRegisteredSnapshot, getRegisteredSnapshot);
 
   useEffect(() => {
-    if (!SUPPORTED) return;
-    let cancelled = false;
-
-    (async () => {
-      try {
-        const hasHardware = await LocalAuthentication.hasHardwareAsync();
-        const enrolled = await LocalAuthentication.isEnrolledAsync();
-        if (!cancelled) setIsSupported(hasHardware && enrolled);
-
-        const stored = await SecureStore.getItemAsync(BIOMETRIC_KEY);
-        if (!cancelled) setIsRegistered(Boolean(stored));
-      } catch {
-        if (!cancelled) {
-          setIsSupported(false);
-          setIsRegistered(false);
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
+    void refreshStatus();
   }, []);
 
   const register = useCallback(async (): Promise<boolean> => {
-    if (!SUPPORTED) return false;
     try {
+      if (IS_WEB) {
+        const available = await webAuthn.isPlatformAuthenticatorAvailable();
+        if (!available) return false;
+
+        const credentialId = await webAuthn.createLocalCredential();
+        if (!credentialId) return false;
+
+        await secureKeyValue.setItem(BIOMETRIC_KEY, credentialId);
+        setRegistered(true);
+        setSupported(true);
+        return true;
+      }
+
       const hasHardware = await LocalAuthentication.hasHardwareAsync();
       const enrolled = await LocalAuthentication.isEnrolledAsync();
       if (!hasHardware || !enrolled) return false;
@@ -61,8 +121,8 @@ export function useBiometrics() {
       if (!result.success) return false;
 
       await SecureStore.setItemAsync(BIOMETRIC_KEY, "enabled");
-      setIsRegistered(true);
-      setIsSupported(true);
+      setRegistered(true);
+      setSupported(true);
       return true;
     } catch (err) {
       logError("biometrics.biometricRegistration", err);
@@ -71,8 +131,13 @@ export function useBiometrics() {
   }, []);
 
   const authenticate = useCallback(async (): Promise<boolean> => {
-    if (!SUPPORTED) return false;
     try {
+      if (IS_WEB) {
+        const stored = await secureKeyValue.getItem(BIOMETRIC_KEY);
+        if (!stored) return false;
+        return await webAuthn.verifyLocalCredential(stored);
+      }
+
       const stored = await SecureStore.getItemAsync(BIOMETRIC_KEY);
       if (!stored) return false;
 
@@ -90,16 +155,16 @@ export function useBiometrics() {
   }, []);
 
   const unregister = useCallback(async () => {
-    if (!SUPPORTED) {
-      setIsRegistered(false);
-      return;
-    }
     try {
-      await SecureStore.deleteItemAsync(BIOMETRIC_KEY);
+      if (IS_WEB) {
+        await secureKeyValue.removeItem(BIOMETRIC_KEY);
+      } else {
+        await SecureStore.deleteItemAsync(BIOMETRIC_KEY);
+      }
     } catch {
       /* ignore */
     }
-    setIsRegistered(false);
+    setRegistered(false);
   }, []);
 
   return { isSupported, isRegistered, register, authenticate, unregister };
