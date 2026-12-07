@@ -291,9 +291,16 @@ export function GroupFundFormSheet({ visible, fund, newKey, onClose, onSubmit }:
                   m.leftPeriod ? shiftMonthKey(m.leftPeriod, -1) : currentPeriod,
                   `${m.name || "member"} owes from`
                 )}
-                {m.archived && m.leftPeriod ? (
-                  <Text style={helper}>{`Owed until ${formatMonthLabel(shiftMonthKey(m.leftPeriod, -1), settings.dateFormat, { long: true })}`}</Text>
-                ) : null}
+                {m.archived && m.leftPeriod
+                  ? monthStepper(
+                      "Owed until",
+                      shiftMonthKey(m.leftPeriod, -1),
+                      (next) => updateMember(m.id, { leftPeriod: shiftMonthKey(next, 1) }),
+                      m.joinedPeriod && m.joinedPeriod > startPeriod ? m.joinedPeriod : startPeriod,
+                      currentPeriod,
+                      `${m.name || "member"} owed until`
+                    )
+                  : null}
               </View>
               {m.saved ? (
                 <Chip
