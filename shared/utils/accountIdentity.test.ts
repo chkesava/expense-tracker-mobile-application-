@@ -147,6 +147,36 @@ describe("buildAccountWritePayload", () => {
     expect(untouched).not.toHaveProperty("autopayFromAccountId");
   });
 
+  it("persists the daily-interest settings (SPENDLY-801 regression: these were silently dropped)", () => {
+    const payload = buildAccountWritePayload({
+      name: "HDFC Savings",
+      typeId: "type-savings",
+      typeName: "Savings Account",
+      extras: {
+        interestEnabled: true,
+        annualInterestRate: 6,
+        interestEffectiveStartDate: "2026-12-01",
+      },
+    });
+    expect(payload).toMatchObject({
+      interestEnabled: true,
+      annualInterestRate: 6,
+      interestEffectiveStartDate: "2026-12-01",
+    });
+
+    const disabled = buildAccountWritePayload({
+      name: "HDFC Savings",
+      typeId: "type-savings",
+      typeName: "Savings Account",
+      extras: { interestEnabled: false, annualInterestRate: 0, interestEffectiveStartDate: "" },
+    });
+    expect(disabled).toMatchObject({
+      interestEnabled: false,
+      annualInterestRate: 0,
+      interestEffectiveStartDate: "",
+    });
+  });
+
   it("never persists a full card number", () => {
     const payload = buildAccountWritePayload({
       name: "Travel card",

@@ -27,6 +27,10 @@ const ACCOUNT_EXTRA_KEYS = [
   "autopayFromAccountId",
   "autopayAmountMode",
   "autopayLeadDays",
+  // SPENDLY-801: daily interest crediting settings for savings accounts.
+  "interestEnabled",
+  "annualInterestRate",
+  "interestEffectiveStartDate",
 ] as const;
 
 export function normalizeLast4(raw?: string | null): string | undefined {
