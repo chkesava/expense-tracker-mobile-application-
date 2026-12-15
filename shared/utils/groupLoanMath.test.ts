@@ -40,7 +40,8 @@ function loanWith(overrides: Partial<GroupLoan> = {}): GroupLoan {
     purposeId: "loan",
     status: "active",
     mode: "total",
-    principal: 120_000,
+    sanctionedPrincipal: 120_000,
+    interestBearingPrincipal: 120_000,
     annualRatePct: 12,
     tenureMonths: 12,
     firstPeriod: "2026-01",
@@ -86,18 +87,18 @@ describe("groupLoanPrincipal", () => {
   it("per member: principal × participants, exact to the paisa", () => {
     expect(groupLoanPrincipal({ mode: "per_member", principalPerMember: 25_000, participantCount: 10 })).toEqual({
       ok: true,
-      principal: 250_000,
+      sanctionedPrincipal: 250_000,
     });
     expect(groupLoanPrincipal({ mode: "per_member", principalPerMember: 1234.56, participantCount: 3 })).toEqual({
       ok: true,
-      principal: 3703.68,
+      sanctionedPrincipal: 3703.68,
     });
   });
 
   it("total group: the entered principal", () => {
     expect(groupLoanPrincipal({ mode: "total", groupPrincipal: 500_000, participantCount: 7 })).toEqual({
       ok: true,
-      principal: 500_000,
+      sanctionedPrincipal: 500_000,
     });
   });
 
@@ -240,20 +241,66 @@ describe("projectGroupLoan", () => {
       mode: "per_member",
       principalPerMember: 10_000,
       participantCount: 12,
+      interestBearingPrincipal: 120_000,
       annualRatePct: 12,
       tenureMonths: 12,
       firstPeriod: "2026-04",
     });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.principal).toBe(120_000);
+    expect(r.sanctionedPrincipal).toBe(120_000);
+    expect(r.interestBearingPrincipal).toBe(120_000);
     expect(r.projection).toEqual(schedule(120_000, 12, 12, "2026-04"));
+  });
+
+  it("Phase 2.2: the schedule runs on the explicitly chosen interest-bearing principal, not the sanctioned one", () => {
+    // Bank sanctions ₹1,20,000; ₹1,00,000 actually arrives; the organiser picks ₹1,00,000.
+    const r = projectGroupLoan({
+      mode: "total",
+      groupPrincipal: 120_000,
+      interestBearingPrincipal: 100_000,
+      participantCount: 4,
+      annualRatePct: 12,
+      tenureMonths: 12,
+      firstPeriod: "2026-01",
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.sanctionedPrincipal).toBe(120_000);
+    expect(r.interestBearingPrincipal).toBe(100_000);
+    expect(r.projection).toEqual(schedule(100_000, 12, 12));
+    expect(r.projection.installment).toBe(8884.88);
+    expect(r.projection.rows[0].opening).toBe(100_000);
+  });
+
+  it("Phase 2.2: refuses an interest-bearing principal that is missing, not positive or above the sanctioned amount", () => {
+    const issues = (interestBearingPrincipal: number) => {
+      const r = projectGroupLoan({
+        mode: "per_member",
+        principalPerMember: 30_000,
+        participantCount: 4,
+        interestBearingPrincipal,
+        annualRatePct: 12,
+        tenureMonths: 12,
+        firstPeriod: "2026-01",
+      });
+      return r.ok ? [] : r.issues;
+    };
+    expect(issues(120_000)).toEqual([]); // equal to the sanctioned amount is fine
+    expect(issues(120_000.01)).toEqual(["interest_bearing_exceeds_sanctioned"]);
+    expect(issues(0)).toEqual(["interest_bearing_invalid"]);
+    expect(issues(-1)).toEqual(["interest_bearing_invalid"]);
+    expect(issues(1.005)).toEqual(["interest_bearing_invalid"]);
+    expect(issues(undefined as unknown as number)).toEqual(["interest_bearing_invalid"]);
+    // Small enough to pay off early is still refused by the schedule checks.
+    expect(issues(11.99)).toEqual(["principal_too_small"]);
   });
 
   it("reports every problem at once", () => {
     const r = projectGroupLoan({
       mode: "total",
       groupPrincipal: -1,
+      interestBearingPrincipal: 1,
       participantCount: 0,
       annualRatePct: 37,
       tenureMonths: 0,
@@ -498,7 +545,7 @@ describe("rebuildGroupLoanTotals / reconcileGroupLoan", () => {
     const drifted = { ...loan, totals: { principalRepaid: 3800, interestPaid: 1000, outstanding: 116_200 } };
     expect(reconcileGroupLoan(drifted, events)).toEqual([{ field: "totals.interestPaid", stored: 1000, expected: 1200 }]);
 
-    const small = { ...loan, principal: 1000, totals: { principalRepaid: 1500, interestPaid: 0, outstanding: -500 } };
+    const small = { ...loan, interestBearingPrincipal: 1000, totals: { principalRepaid: 1500, interestPaid: 0, outstanding: -500 } };
     expect(reconcileGroupLoan(small, [repayment(1500, 1500, 0, "2026-01-10")])).toEqual([
       { field: "totals.outstanding.belowZero", stored: -500, expected: 0 },
     ]);

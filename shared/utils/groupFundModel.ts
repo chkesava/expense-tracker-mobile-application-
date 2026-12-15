@@ -93,6 +93,8 @@ export type GroupFundIssue =
   | "transfer_reason_required"
   /** A closed loan's repayment can only be corrected by a replacement that keeps it fully repaid. */
   | "loan_correction_invalid"
+  /** Phase 2.2: reopening a closed loan needs a reason. */
+  | "reason_required"
   | GroupLoanIssue;
 
 /** Parse a typed amount ("6,000", "₹ 100.50") into a number, or NaN. */

@@ -102,6 +102,17 @@ export function buildRunwaySources(input: RunwaySourcesInput): RunwaySources {
   aggregate("stocks", "holdings", "Stocks and ETFs", stocks, "holdings", "estimated");
   aggregate("epf", "epf", "EPF", input.epfValue, "epf", input.epfUnreconciledCount > 0 ? "estimated" : "actual");
   aggregate("receivable", "receivables", "Money owed to you", input.receivableOutstanding, "receivables", "expected");
+  // Group Loan Phase 2.2: organiser advances the groups owe back. Like any
+  // receivable it is shown but not counted as spendable money (an expected
+  // inflow); once the group pays it back, the held deduction shrinks instead.
+  aggregate(
+    "receivable",
+    "groupFundAdvances",
+    "Owed to you by group funds",
+    Math.max(0, input.groupFundAdvancesOwed ?? 0),
+    "groupFundAdvances",
+    "expected"
+  );
   aggregate("borrowing", "borrowings", "Loans you owe", input.borrowingOutstanding, "borrowings", "actual");
 
   // SPENDLY-686: money held for others is inside the counted account balances

@@ -56,6 +56,7 @@ const loanInput = (over: Partial<CreateGroupLoanInput> = {}): CreateGroupLoanInp
   name: "SBI loan",
   mode: "total",
   groupPrincipal: 120_000,
+  interestBearingPrincipal: 120_000,
   annualRatePct: 12,
   tenureMonths: 12,
   firstPeriod: "2026-01",
@@ -183,7 +184,7 @@ describe("buildLoanDisbursement", () => {
       loanId: "L1",
       mode: "update",
       fields: { lastEventId: "d1" },
-      increments: { "totals.disbursed": 120_000 },
+      increments: { "totals.disbursedPrincipal": 120_000 },
       version: { kind: "expect", next: 2 },
     });
     const after = apply(s, p);
@@ -194,8 +195,8 @@ describe("buildLoanDisbursement", () => {
 
   it("may be less than the sanctioned principal; the loan's principal is unchanged", () => {
     const s = step(withLoan(), disburse(withLoan(), "d1", 100_000));
-    expect(s.loans.L1.totals).toMatchObject({ disbursed: 100_000, outstanding: 120_000 });
-    expect(s.loans.L1.principal).toBe(120_000);
+    expect(s.loans.L1.totals).toMatchObject({ disbursedPrincipal: 100_000, outstanding: 120_000 });
+    expect(s.loans.L1.interestBearingPrincipal).toBe(120_000);
     reconciled(s);
   });
 
@@ -209,7 +210,7 @@ describe("buildLoanDisbursement", () => {
 
   it("is never assumed: a new loan has nothing disbursed and holds nothing", () => {
     const s = withLoan();
-    expect(s.loans.L1.totals.disbursed).toBeUndefined();
+    expect(s.loans.L1.totals.disbursedPrincipal).toBeUndefined();
     expect(s.fund.totals.held).toBe(0);
     expect(s.events).toEqual([]);
   });
@@ -218,12 +219,12 @@ describe("buildLoanDisbursement", () => {
     let s = step(withLoan(), disburse(withLoan(), "d1", 100_000));
     const u = plan(undo(s, "d1"));
     expect(u.accountEntries).toEqual([expect.objectContaining({ direction: "debit", amount: 100_000, reversalOf: "gf_d1" })]);
-    expect(u.loan!.increments).toEqual({ "totals.disbursed": -100_000 });
+    expect(u.loan!.increments).toEqual({ "totals.disbursedPrincipal": -100_000 });
     s = apply(s, u);
     expect(s.balances.hdfc).toBe(50_000);
     reconciled(s);
     s = step(s, disburse(s, "d2", 110_000));
-    expect(s.loans.L1.totals.disbursed).toBe(110_000);
+    expect(s.loans.L1.totals.disbursedPrincipal).toBe(110_000);
     reconciled(s);
     // Handed out to members: the proceeds purpose no longer holds it.
     s = step(s, buildPayout(ctx("out"), s.fund, { purposeId: "L1-prc", amount: 110_000, date: "2026-01-03", accountId: "hdfc", recipient: "Members" }));
@@ -379,13 +380,19 @@ describe("corrections after closure", () => {
   it("a correction that changes a closed loan's principal needs an explicit reopen, which never overrides another loan", () => {
     let s = closedL1();
     expect(issuesOf(correct(s, { amount: 120_000, principalPart: 114_000, interestPart: 6000 }))).toEqual(["loan_correction_invalid"]);
-    expect(issuesOf(buildReopenGroupLoan(ctx(), s.fund, s.loans.L1, { approved: false }))).toEqual(["approval_required"]);
+    expect(issuesOf(buildReopenGroupLoan(ctx(), s.fund, s.loans.L1, { approved: false, reason: "Bounced payment" }))).toEqual(["approval_required"]);
     const withL2 = step(s, buildCreateGroupLoan(ctx("create2"), s.fund, loanInput({ loanId: "L2", name: "Canara loan", firstPeriod: "2026-06" })));
-    expect(issuesOf(buildReopenGroupLoan(ctx(), withL2.fund, withL2.loans.L1, { approved: true }))).toEqual(["loan_active_exists"]);
+    expect(issuesOf(buildReopenGroupLoan(ctx(), withL2.fund, withL2.loans.L1, { approved: true, reason: "Bounced payment" }))).toEqual([
+      "loan_active_exists",
+    ]);
 
-    const reopen = plan(buildReopenGroupLoan(ctx("reopen"), s.fund, s.loans.L1, { approved: true }));
+    const reopen = plan(buildReopenGroupLoan(ctx("reopen"), s.fund, s.loans.L1, { approved: true, reason: "Bounced payment" }));
     expect(reopen.fields.activeLoanId).toBe("L1");
-    expect(reopen.loan!.fields).toEqual({ status: "active", reopenedAtMs: NOW });
+    expect(reopen.loan!.fields).toEqual({
+      status: "active",
+      reopenedAtMs: NOW,
+      reopenHistory: [{ atMs: NOW, by: UID, reason: "Bounced payment" }],
+    });
     s = apply(s, reopen);
     expect(s.fund.purposes.find((p) => p.id === "L1-loan")!.archived).toBeUndefined();
     // Now the plain undo works, and the loan shows principal outstanding again.

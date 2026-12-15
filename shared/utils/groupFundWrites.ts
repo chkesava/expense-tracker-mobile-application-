@@ -41,6 +41,7 @@ import {
   type GroupFundStatus,
 } from "../types/groupFund";
 import {
+  GROUP_LOAN_LIMITS,
   GROUP_LOAN_METHODS,
   GROUP_LOAN_SCHEMA_VERSION,
   type GroupLoan,
@@ -1172,10 +1173,10 @@ function repaymentUndo(loan: GroupLoan, target: GroupFundEvent): LoanUndo {
 function fundingUndo(loan: GroupLoan, target: GroupFundEvent): LoanUndo {
   const t = loan.totals;
   const amount = roundMoney(target.amount);
-  let key: "disbursed" | "advanced" | "advanceRepaid";
+  let key: "disbursedPrincipal" | "advanced" | "advanceRepaid";
   if (target.kind === "loan_disbursement") {
-    key = "disbursed";
-    if (paise(t.disbursed ?? 0) < paise(amount)) return { ok: false, issue: "reversal_not_allowed" };
+    key = "disbursedPrincipal";
+    if (paise(t.disbursedPrincipal ?? 0) < paise(amount)) return { ok: false, issue: "reversal_not_allowed" };
   } else if (target.kind === "organiser_advance") {
     key = "advanced";
     // An advance the group has already paid (part of) back can't be undone first.
@@ -1238,8 +1239,15 @@ export type CreateGroupLoanInput = {
   /** The loan's name; also its repayment purpose's name. */
   name: string;
   mode: GroupLoanMode;
+  /** Sanctioned principal per member (`per_member`) or for the group (`total`). */
   principalPerMember?: number;
   groupPrincipal?: number;
+  /**
+   * Phase 2.2: the principal the schedule and outstanding run on, chosen
+   * explicitly (0 < value ≤ sanctioned). Required: never assumed equal to the
+   * sanctioned amount or to a later disbursement.
+   */
+  interestBearingPrincipal: number;
   annualRatePct: number;
   tenureMonths: number;
   /** YYYY-MM of the first installment, chosen explicitly. */
@@ -1288,6 +1296,7 @@ export function buildCreateGroupLoan(
     mode: input.mode,
     principalPerMember: input.principalPerMember,
     groupPrincipal: input.groupPrincipal,
+    interestBearingPrincipal: input.interestBearingPrincipal,
     participantCount: memberIds.length,
     annualRatePct: input.annualRatePct,
     tenureMonths: input.tenureMonths,
@@ -1327,7 +1336,7 @@ export function buildCreateGroupLoan(
   if (!issues.includes("loan_exists") && nameIssues.length === 0) issues.push(...validatePurposes(purposes));
   if (issues.length > 0 || !projected.ok || !initial.ok) return { ok: false, issues: [...new Set(issues)] };
 
-  const { principal, projection } = projected;
+  const { sanctionedPrincipal, interestBearingPrincipal, projection } = projected;
   const loanFields = stripUndefined({
     fundId: fund.id,
     name,
@@ -1338,7 +1347,8 @@ export function buildCreateGroupLoan(
     status: "active" as const,
     mode: input.mode,
     principalPerMember: input.mode === "per_member" ? roundMoney(input.principalPerMember!) : undefined,
-    principal,
+    sanctionedPrincipal,
+    interestBearingPrincipal,
     annualRatePct: input.annualRatePct,
     tenureMonths: input.tenureMonths,
     firstPeriod: input.firstPeriod,
@@ -1347,7 +1357,7 @@ export function buildCreateGroupLoan(
     installment: projection.installment,
     schedule: projection.rows,
     allocations: [stripUndefined(initial.allocation)],
-    totals: emptyGroupLoanTotals(principal),
+    totals: emptyGroupLoanTotals(interestBearingPrincipal),
     version: 1,
     createdAtMs: ctx.nowMs,
   });
@@ -1491,11 +1501,13 @@ export function buildLoanDisbursement(
   const active = loan!;
   const proceeds = active.proceedsPurposeId ? findPurpose(fund, active.proceedsPurposeId) : undefined;
   if (!proceeds || purposeLoanRole(proceeds) !== "proceeds") return fail("purpose_unknown");
-  if (paise(active.totals.disbursed ?? 0) > 0) return fail("loan_already_disbursed");
+  if (paise(active.totals.disbursedPrincipal ?? 0) > 0) return fail("loan_already_disbursed");
   const issues = checkMoneyInput(fund, { ...input, purposeId: proceeds.id });
   if (!isSafeKey(input.accountId)) issues.push("account_required");
   issues.push(...validateOptionalText(input.reference, GROUP_FUND_LIMITS.referenceMax, "reference_too_long"));
-  if (issues.length === 0 && roundMoney(input.amount) > active.principal + 0.005) issues.push("exceeds_principal");
+  // Phase 2.2: bounded by the sanctioned principal. Recording it never changes
+  // the interest-bearing principal, the schedule or the outstanding amount.
+  if (issues.length === 0 && paise(input.amount) > paise(active.sanctionedPrincipal)) issues.push("exceeds_principal");
   if (issues.length > 0) return { ok: false, issues };
 
   const amount = roundMoney(input.amount);
@@ -1530,7 +1542,7 @@ export function buildLoanDisbursement(
         loanId: active.id,
         mode: "update",
         fields: { lastEventId: ctx.eventId },
-        increments: { "totals.disbursed": amount },
+        increments: { "totals.disbursedPrincipal": amount },
         version: { kind: "expect", next: (active.version ?? 0) + 1 },
       },
     },
@@ -1672,18 +1684,25 @@ export function buildLoanRepaymentCorrection(
  * principal can be recorded. Only when the fund has no other active loan
  * (never overwrites one) and with explicit approval. The loan's repayment and
  * proceeds purposes are restored; its history is untouched.
+ *
+ * Phase 2.2: a reason is required (trimmed, non-empty, ≤ 500 characters). It
+ * is appended to the loan's `reopenHistory` with who approved it and when,
+ * so every reopen stays on record.
  */
 export function buildReopenGroupLoan(
   ctx: GroupFundWriteContext,
   fund: GroupFund,
   loan: GroupLoan | null | undefined,
-  input: { approved: boolean }
+  input: { approved: boolean; reason: string }
 ): GroupFundWriteResult {
   if (!loan || loan.fundId !== fund.id) return fail("loan_unknown");
   if (loan.status !== "closed") return fail("no_change");
   if (groupFundStatus(fund) === "archived") return fail("fund_archived");
   if (fund.activeLoanId) return fail("loan_active_exists");
   if (input.approved !== true) return fail("approval_required");
+  const reason = typeof input.reason === "string" ? cleanGroupFundText(input.reason) : "";
+  if (!reason) return fail("reason_required");
+  if (reason.length > GROUP_LOAN_LIMITS.reopenReasonMax) return fail("note_too_long");
   const restore = new Set([loan.purposeId, loan.proceedsPurposeId].filter(Boolean));
   const purposes = fund.purposes.map((p) => (restore.has(p.id) ? { ...p, archived: undefined } : p));
   return {
@@ -1700,7 +1719,11 @@ export function buildReopenGroupLoan(
       loan: {
         loanId: loan.id,
         mode: "update",
-        fields: { status: "active", reopenedAtMs: ctx.nowMs },
+        fields: {
+          status: "active",
+          reopenedAtMs: ctx.nowMs,
+          reopenHistory: [...(loan.reopenHistory ?? []), { atMs: ctx.nowMs, by: ctx.uid, reason }],
+        },
         increments: {},
         version: { kind: "expect", next: (loan.version ?? 0) + 1 },
       },

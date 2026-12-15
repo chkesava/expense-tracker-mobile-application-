@@ -66,15 +66,24 @@ export const GROUP_LOAN_LIMITS = {
   /** Effective-dated allocation versions kept on one loan. */
   maxAllocations: 50,
   allocationNoteMax: 500,
+  /** Phase 2.2: a reopen reason. */
+  reopenReasonMax: 500,
 } as const;
 
 /** What the user enters to set up a loan. */
 export interface GroupLoanTermsInput {
   mode: GroupLoanMode;
-  /** `per_member` mode: principal for each participating member. */
+  /** `per_member` mode: sanctioned principal for each participating member. */
   principalPerMember?: number;
-  /** `total` mode: principal for the whole group. */
+  /** `total` mode: sanctioned principal for the whole group. */
   groupPrincipal?: number;
+  /**
+   * Phase 2.2: the principal the schedule, EMI, outstanding, repayment checks
+   * and closure all run on, chosen explicitly by the organiser (e.g. what the
+   * bank actually disbursed). 0 < value ≤ sanctioned principal. Never derived
+   * from the disbursement and never assumed equal to the sanctioned amount.
+   */
+  interestBearingPrincipal: number;
   /** Members sharing the loan (the first allocation). */
   participantCount: number;
   annualRatePct: number;
@@ -120,10 +129,14 @@ export interface GroupLoanAllocation {
 export interface GroupLoanTotals {
   principalRepaid: number;
   interestPaid: number;
-  /** principal − principalRepaid. */
+  /** interestBearingPrincipal − principalRepaid. */
   outstanding: number;
-  /** Phase 2.1: the actual amount the bank paid out (≤ principal). Missing = nothing recorded. */
-  disbursed?: number;
+  /**
+   * Phase 2.2 (was `disbursed` in 2.1): the actual amount the bank paid out,
+   * from the disbursement event (≤ sanctionedPrincipal). Missing = nothing
+   * recorded. Never changes `interestBearingPrincipal`.
+   */
+  disbursedPrincipal?: number;
   /** Phase 2.1: organiser advances put toward repayments. */
   advanced?: number;
   /** Phase 2.1: advances the group has paid back. advanced − advanceRepaid is still owed to the organiser. */
@@ -145,8 +158,15 @@ export interface GroupLoan {
   status: GroupLoanStatus;
   mode: GroupLoanMode;
   principalPerMember?: number;
-  /** Total group principal. */
-  principal: number;
+  /**
+   * Phase 2.2 — three distinct principals:
+   *   sanctionedPrincipal      what the bank approved (per member × participants, or the group total)
+   *   totals.disbursedPrincipal what actually arrived (the disbursement event)
+   *   interestBearingPrincipal  what the schedule and outstanding run on (chosen explicitly)
+   * Fixed at creation: no ordinary edit changes them (see docs/GROUP_LOAN_PHASE_2_2.md).
+   */
+  sanctionedPrincipal: number;
+  interestBearingPrincipal: number;
   annualRatePct: number;
   tenureMonths: number;
   firstPeriod: string;
@@ -161,10 +181,21 @@ export interface GroupLoan {
   version?: number;
   createdAtMs?: number;
   closedAtMs?: number;
-  /** Phase 2.1: set when a closed loan was explicitly reopened for a correction. */
+  /** Phase 2.1: set when a closed loan was explicitly reopened for a correction (the latest reopen). */
   reopenedAtMs?: number;
+  /** Phase 2.2: every reopen, oldest first, with its reason. Append-only. */
+  reopenHistory?: GroupLoanReopenRecord[];
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+/** Phase 2.2: one explicit, approved reopen of a closed loan. */
+export interface GroupLoanReopenRecord {
+  atMs: number;
+  /** uid of the user who approved it. */
+  by: string;
+  /** Why it was reopened (trimmed, non-empty). */
+  reason: string;
 }
 
 /**

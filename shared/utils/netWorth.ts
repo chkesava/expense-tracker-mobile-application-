@@ -77,6 +77,18 @@ export interface NetWorthInputs {
    * Omitted = the caller has no Group Funds input (treated as none).
    */
   groupFundHeld?: number | null;
+  /**
+   * Group Loan Phase 2.2: organiser advances the groups still owe the user
+   * (`totalGroupLoanAdvancesOwed`: advanced − advanceRepaid from the loans'
+   * stored totals). An asset, "Owed to you by group funds". Not inside
+   * `liquidBankAssets` (the advance left the account when the bank was paid)
+   * and not inside `groupFundHeld` (that already dropped back to what the
+   * group holds), so it is counted exactly once. `null` = the loans couldn't
+   * be loaded: left out and flagged. Omitted = no input (treated as none).
+   * A group loan's own outstanding principal is never an input here: it is
+   * the group's debt, not the user's.
+   */
+  groupFundAdvancesOwed?: number | null;
   /** `YYYY-MM-DD` in the user's configured timezone. */
   today: string;
   /**
@@ -106,6 +118,10 @@ export interface NetWorthTotals {
   groupFundLiabilities: number;
   /** SPENDLY-686: the Group Funds amount couldn't be loaded, so net worth may be overstated. */
   groupFundsHeldUnknown: boolean;
+  /** Group Loan Phase 2.2: "Owed to you by group funds" (outstanding organiser advances). Part of `totalAssets`. */
+  groupFundAdvanceAssets: number;
+  /** Group Loan Phase 2.2: the advances couldn't be loaded, so net worth may be understated. */
+  groupFundAdvancesUnknown: boolean;
   receivableAssets: number;
   totalLiabilities: number;
   totalNetWorth: number;
@@ -163,6 +179,7 @@ export function composeNetWorth(inputs: NetWorthInputs): NetWorthTotals {
     epfValue,
     epfUnreconciledCount,
     groupFundHeld = 0,
+    groupFundAdvancesOwed = 0,
     today,
     expensesComplete = true,
     incomesComplete = true,
@@ -217,11 +234,15 @@ export function composeNetWorth(inputs: NetWorthInputs): NetWorthTotals {
   // user's; holding it is an obligation to the group. Never below zero.
   const groupFundsHeldUnknown = groupFundHeld === null;
   const groupFundLiabilities = Math.max(0, groupFundHeld ?? 0);
+  // Group Loan Phase 2.2: an organiser advance is the user's money the group
+  // spent on a bank repayment and owes back — a receivable, never below zero.
+  const groupFundAdvancesUnknown = groupFundAdvancesOwed === null;
+  const groupFundAdvanceAssets = Math.max(0, groupFundAdvancesOwed ?? 0);
 
   const totalLiabilities =
     creditCardLiabilities + bankOverdraftLiabilities + borrowingLiabilities + groupFundLiabilities;
   const totalAssets =
-    liquidBankAssets + investmentsValue + totalStocksValue + receivableAssets + epfValue;
+    liquidBankAssets + investmentsValue + totalStocksValue + receivableAssets + epfValue + groupFundAdvanceAssets;
   const totalNetWorth = totalAssets - totalLiabilities;
 
   return {
@@ -238,6 +259,8 @@ export function composeNetWorth(inputs: NetWorthInputs): NetWorthTotals {
     borrowingLiabilities,
     groupFundLiabilities,
     groupFundsHeldUnknown,
+    groupFundAdvanceAssets,
+    groupFundAdvancesUnknown,
     receivableAssets,
     liquidBalanceMayBePartial,
     untrustedBalanceAccounts: untrustedBalanceAccountNames.length,

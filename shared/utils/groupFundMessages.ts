@@ -90,6 +90,10 @@ const ISSUE_TEXT: Record<GroupFundIssue, string> = {
   loan_transfer_not_allowed: "Money can't be moved into loan proceeds.",
   transfer_reason_required: "Confirm the move and give a reason. It affects a loan's money.",
   loan_correction_invalid: "A closed loan's repayment can only be corrected with the same principal. Reopen the loan to change it.",
+  // Group Loan (Phase 2.2).
+  reason_required: "Give a reason for reopening this loan.",
+  interest_bearing_invalid: "Enter the principal the bank charges interest on.",
+  interest_bearing_exceeds_sanctioned: "The interest-bearing principal can't be more than the sanctioned amount.",
 };
 
 /** The first issue as a sentence for a toast. */

@@ -71,7 +71,11 @@ export type GroupLoanIssue =
   | "allocation_unchanged"
   | "split_invalid"
   | "split_mismatch"
-  | "exceeds_outstanding";
+  | "exceeds_outstanding"
+  /** Phase 2.2: the interest-bearing principal must be a valid positive amount. */
+  | "interest_bearing_invalid"
+  /** Phase 2.2: the interest-bearing principal can't exceed the sanctioned principal. */
+  | "interest_bearing_exceeds_sanctioned";
 
 type Result<T> = ({ ok: true } & T) | { ok: false; issues: GroupLoanIssue[] };
 
@@ -143,11 +147,11 @@ export type GroupLoanPrincipalInput = Pick<
 >;
 
 /**
- * The group's total principal.
+ * The group's sanctioned principal (what the bank approved).
  *   per_member: principalPerMember × participantCount (exact, in paise)
  *   total:      groupPrincipal
  */
-export function groupLoanPrincipal(input: GroupLoanPrincipalInput): Result<{ principal: number }> {
+export function groupLoanPrincipal(input: GroupLoanPrincipalInput): Result<{ sanctionedPrincipal: number }> {
   if (!isGroupLoanMode(input.mode)) return { ok: false, issues: ["mode_invalid"] };
   const issues = validateParticipantCount(input.participantCount);
   if (input.mode === "per_member") {
@@ -155,11 +159,21 @@ export function groupLoanPrincipal(input: GroupLoanPrincipalInput): Result<{ pri
     if (issues.length > 0) return { ok: false, issues };
     const principal = fromPaise(toPaise(input.principalPerMember!) * input.participantCount);
     if (principal > GROUP_LOAN_LIMITS.maxAmount) return { ok: false, issues: ["principal_too_large"] };
-    return { ok: true, principal };
+    return { ok: true, sanctionedPrincipal: principal };
   }
   issues.push(...amountIssues(input.groupPrincipal, "principal"));
   if (issues.length > 0) return { ok: false, issues };
-  return { ok: true, principal: roundMoney(input.groupPrincipal!) };
+  return { ok: true, sanctionedPrincipal: roundMoney(input.groupPrincipal!) };
+}
+
+/**
+ * Phase 2.2: the explicitly chosen interest-bearing principal is a valid
+ * positive amount and no more than the sanctioned principal.
+ */
+export function validateInterestBearingPrincipal(value: unknown, sanctionedPrincipal: number): GroupLoanIssue[] {
+  if (validatePositiveAmount(value).length > 0) return ["interest_bearing_invalid"];
+  if (toPaise(value as number) > toPaise(sanctionedPrincipal)) return ["interest_bearing_exceeds_sanctioned"];
+  return [];
 }
 
 // ---------------------------------------------------------------------------
@@ -262,22 +276,28 @@ export function projectGroupLoanSchedule(input: GroupLoanScheduleInput): Result<
   };
 }
 
-/** Principal + terms + schedule, from what the user entered. */
+/**
+ * Sanctioned principal + terms + schedule, from what the user entered. The
+ * schedule runs on the explicitly chosen `interestBearingPrincipal`
+ * (Phase 2.2), never on the sanctioned amount by default.
+ */
 export function projectGroupLoan(
   input: GroupLoanTermsInput
-): Result<{ principal: number; projection: GroupLoanProjection }> {
-  const principal = groupLoanPrincipal(input);
-  const issues: GroupLoanIssue[] = principal.ok ? [] : [...principal.issues];
+): Result<{ sanctionedPrincipal: number; interestBearingPrincipal: number; projection: GroupLoanProjection }> {
+  const sanctioned = groupLoanPrincipal(input);
+  const issues: GroupLoanIssue[] = sanctioned.ok ? [] : [...sanctioned.issues];
+  if (sanctioned.ok) issues.push(...validateInterestBearingPrincipal(input.interestBearingPrincipal, sanctioned.sanctionedPrincipal));
   issues.push(...validateAnnualRate(input.annualRatePct), ...validateTenure(input.tenureMonths), ...validateMonth(input.firstPeriod));
-  if (!principal.ok || issues.length > 0) return { ok: false, issues: [...new Set(issues)] };
+  if (!sanctioned.ok || issues.length > 0) return { ok: false, issues: [...new Set(issues)] };
+  const interestBearingPrincipal = roundMoney(input.interestBearingPrincipal);
   const projected = projectGroupLoanSchedule({
-    principal: principal.principal,
+    principal: interestBearingPrincipal,
     annualRatePct: input.annualRatePct,
     tenureMonths: input.tenureMonths,
     firstPeriod: input.firstPeriod,
   });
   if (!projected.ok) return projected;
-  return { ok: true, principal: principal.principal, projection: projected.projection };
+  return { ok: true, sanctionedPrincipal: sanctioned.sanctionedPrincipal, interestBearingPrincipal, projection: projected.projection };
 }
 
 export function scheduleRowFor(
@@ -450,8 +470,9 @@ export function appendGroupLoanAllocation(
 // E. Actual repayments
 // ---------------------------------------------------------------------------
 
-export function emptyGroupLoanTotals(principal: number): GroupLoanTotals {
-  return { principalRepaid: 0, interestPaid: 0, outstanding: roundMoney(principal) };
+/** Totals of a new loan: nothing repaid, the whole interest-bearing principal outstanding. */
+export function emptyGroupLoanTotals(interestBearingPrincipal: number): GroupLoanTotals {
+  return { principalRepaid: 0, interestPaid: 0, outstanding: roundMoney(interestBearingPrincipal) };
 }
 
 /**
@@ -566,7 +587,7 @@ export type GroupLoanRebuild = {
 /** The totals a loan should store, from the fund's event history in order. */
 export function rebuildGroupLoanTotals(
   events: readonly GroupLoanEventLike[],
-  loan: Pick<GroupLoan, "id" | "principal">
+  loan: Pick<GroupLoan, "id" | "interestBearingPrincipal">
 ): GroupLoanRebuild {
   const { movements, invalidEventIds } = loanMovements(events, loan.id);
   let principal = 0;
@@ -579,7 +600,7 @@ export function rebuildGroupLoanTotals(
     totals: {
       principalRepaid: fromPaise(principal),
       interestPaid: fromPaise(interest),
-      outstanding: fromPaise(toPaise(loan.principal) - principal),
+      outstanding: fromPaise(toPaise(loan.interestBearingPrincipal) - principal),
     },
     invalidEventIds,
   };
@@ -587,7 +608,7 @@ export function rebuildGroupLoanTotals(
 
 export type GroupLoanFundingTotals = {
   /** The bank's actual disbursement, net of reversals. */
-  disbursed: number;
+  disbursedPrincipal: number;
   /** Organiser advances, net of reversals. */
   advanced: number;
   /** Advances paid back to the organiser, net of reversals. */
@@ -595,7 +616,7 @@ export type GroupLoanFundingTotals = {
 };
 
 const FUNDING_KEYS = {
-  loan_disbursement: "disbursed",
+  loan_disbursement: "disbursedPrincipal",
   organiser_advance: "advanced",
   advance_repayment: "advanceRepaid",
 } as const;
@@ -613,7 +634,7 @@ export function rebuildGroupLoanFundingTotals(
   events: readonly GroupLoanEventLike[],
   loan: Pick<GroupLoan, "id">
 ): { totals: GroupLoanFundingTotals; invalidEventIds: string[] } {
-  const sums: Record<keyof GroupLoanFundingTotals, number> = { disbursed: 0, advanced: 0, advanceRepaid: 0 };
+  const sums: Record<keyof GroupLoanFundingTotals, number> = { disbursedPrincipal: 0, advanced: 0, advanceRepaid: 0 };
   const originals = new Map<string, { key: keyof GroupLoanFundingTotals; paise: number }>();
   const reversed = new Set<string>();
   const invalidEventIds: string[] = [];
@@ -639,7 +660,11 @@ export function rebuildGroupLoanFundingTotals(
     }
   }
   return {
-    totals: { disbursed: fromPaise(sums.disbursed), advanced: fromPaise(sums.advanced), advanceRepaid: fromPaise(sums.advanceRepaid) },
+    totals: {
+      disbursedPrincipal: fromPaise(sums.disbursedPrincipal),
+      advanced: fromPaise(sums.advanced),
+      advanceRepaid: fromPaise(sums.advanceRepaid),
+    },
     invalidEventIds,
   };
 }
@@ -653,7 +678,7 @@ export function rebuildGroupLoanFundingTotals(
  * advanced.
  */
 export function reconcileGroupLoan(
-  loan: Pick<GroupLoan, "id" | "principal" | "totals">,
+  loan: Pick<GroupLoan, "id" | "interestBearingPrincipal" | "totals">,
   events: readonly GroupLoanEventLike[]
 ): GroupFundDifference[] {
   const { totals, invalidEventIds } = rebuildGroupLoanTotals(events, loan);
@@ -666,7 +691,7 @@ export function reconcileGroupLoan(
     diffs.push({ field: "totals.outstanding.belowZero", stored: roundMoney(loan.totals?.outstanding ?? 0), expected: 0 });
   }
   const funding = rebuildGroupLoanFundingTotals(events, loan);
-  for (const key of ["disbursed", "advanced", "advanceRepaid"] as const) {
+  for (const key of ["disbursedPrincipal", "advanced", "advanceRepaid"] as const) {
     const stored = roundMoney(loan.totals?.[key] ?? 0);
     if (Math.abs(stored - funding.totals[key]) > 0.005) diffs.push({ field: `totals.${key}`, stored, expected: funding.totals[key] });
   }
@@ -683,6 +708,30 @@ export function reconcileGroupLoan(
     });
   }
   return diffs;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2.2: the organiser's personal net worth
+// ---------------------------------------------------------------------------
+
+/**
+ * What the group still owes the organiser for one loan's advances:
+ * advanced − advanceRepaid, from the loan's stored totals (never re-added
+ * from events). Never below zero.
+ */
+export function groupLoanAdvanceOwed(loan: Pick<GroupLoan, "totals">): number {
+  return fromPaise(Math.max(0, toPaise(loan.totals?.advanced ?? 0) - toPaise(loan.totals?.advanceRepaid ?? 0)));
+}
+
+/**
+ * The net-worth input "Owed to you by group funds": outstanding organiser
+ * advances across every loan, open or closed. Deliberately reads only the
+ * advance totals — a group loan's outstanding principal is the group's debt,
+ * never the organiser's personal liability, and is not part of this or any
+ * net-worth figure.
+ */
+export function totalGroupLoanAdvancesOwed(loans: readonly Pick<GroupLoan, "totals">[]): number {
+  return fromPaise(loans.reduce((sum, loan) => sum + toPaise(groupLoanAdvanceOwed(loan)), 0));
 }
 
 export type GroupLoanPeriodComparison = {

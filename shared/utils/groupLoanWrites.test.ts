@@ -69,6 +69,7 @@ const loanInput = (over: Partial<CreateGroupLoanInput> = {}): CreateGroupLoanInp
   name: "SBI loan",
   mode: "total",
   groupPrincipal: 120_000,
+  interestBearingPrincipal: 120_000,
   annualRatePct: 12,
   tenureMonths: 12,
   firstPeriod: "2026-01",
@@ -179,7 +180,8 @@ describe("buildCreateGroupLoan", () => {
         proceedsPurposeId: "L1-prc",
         status: "active",
         mode: "total",
-        principal: 120_000,
+        sanctionedPrincipal: 120_000,
+        interestBearingPrincipal: 120_000,
         annualRatePct: 12,
         tenureMonths: 12,
         firstPeriod: "2026-01",
@@ -214,7 +216,7 @@ describe("buildCreateGroupLoan", () => {
 
   it("per member mode: principal is per member × participants", () => {
     const p = plan(buildCreateGroupLoan(ctx(), baseFund(), loanInput({ mode: "per_member", groupPrincipal: undefined, principalPerMember: 40_000 })));
-    expect(p.loan!.fields).toMatchObject({ mode: "per_member", principalPerMember: 40_000, principal: 120_000 });
+    expect(p.loan!.fields).toMatchObject({ mode: "per_member", principalPerMember: 40_000, sanctionedPrincipal: 120_000, interestBearingPrincipal: 120_000 });
   });
 
   it("no savings purpose unless savings are set", () => {
@@ -440,7 +442,8 @@ describe("buildLoanAllocationChange", () => {
     const after = step(s, change(s));
     expect(months.map((m) => memberDuesFor(after.loans.L1, m))).toEqual(before);
     expect(after.loans.L1.schedule).toEqual(s.loans.L1.schedule);
-    expect(after.loans.L1.principal).toBe(s.loans.L1.principal);
+    expect(after.loans.L1.interestBearingPrincipal).toBe(s.loans.L1.interestBearingPrincipal);
+    expect(after.loans.L1.sanctionedPrincipal).toBe(s.loans.L1.sanctionedPrincipal);
     expect(Object.keys(memberDuesFor(after.loans.L1, "2026-05")!.dues)).toEqual(["m1", "m2"]);
     // From May, m3 no longer owes loan dues; April still does.
     expect(issuesOf(dues(after, "x", "m3", 100, "2026-05"))).toEqual(["member_not_in_allocation"]);
