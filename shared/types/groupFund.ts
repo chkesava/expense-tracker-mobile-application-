@@ -48,7 +48,32 @@ export const GROUP_FUND_EVENT_KINDS = [
   /** Undoes one earlier event, including its account legs. */
   "reversal",
 ] as const;
-export type GroupFundEventKind = (typeof GROUP_FUND_EVENT_KINDS)[number];
+/**
+ * Group Loan Phase 2.1 — loan event kinds that firestore.rules does NOT accept
+ * yet (Phase 3). Kept out of `GROUP_FUND_EVENT_KINDS`, which mirrors the
+ * deployed rules (contract-tested), until the rules change lands; then they
+ * move into that list. Persisted ids — append only, never rename.
+ */
+export const GROUP_FUND_LOAN_EVENT_KINDS = [
+  /** The bank's actual loan amount, received into the loan's proceeds purpose. Credits the account. */
+  "loan_disbursement",
+  /** The organiser's own money put toward a bank repayment the dues didn't cover. No account leg. */
+  "organiser_advance",
+  /** The group paying an organiser advance back from held money. No account leg. */
+  "advance_repayment",
+] as const;
+export type GroupFundLoanEventKind = (typeof GROUP_FUND_LOAN_EVENT_KINDS)[number];
+
+export type GroupFundEventKind = (typeof GROUP_FUND_EVENT_KINDS)[number] | GroupFundLoanEventKind;
+
+/**
+ * Group Loan Phase 2.1 — what a loan's purpose is for. Persisted ids.
+ *   proceeds  — the bank's disbursement, then handed out
+ *   repayment — member dues, then paid to the bank
+ *   savings   — optional internal thrift; never reduces the loan
+ */
+export const GROUP_FUND_LOAN_ROLES = ["proceeds", "repayment", "savings"] as const;
+export type GroupFundLoanRole = (typeof GROUP_FUND_LOAN_ROLES)[number];
 
 export const GROUP_FUND_SCHEMA_VERSION = 1;
 
@@ -75,11 +100,12 @@ export interface GroupFundPurpose {
   target?: number;
   archived?: boolean;
   /**
-   * Group Loan Phase 2: set on a loan's repayment purpose (the loan's id).
-   * Money here moves only as that loan's dues and bank repayments. Fixed at
-   * creation; an edit can't add, change or remove it.
+   * Group Loan Phase 2: set on a purpose a loan created (the loan's id).
+   * Fixed at creation; an edit can't add, change or remove it.
    */
   loanId?: string;
+  /** Group Loan Phase 2.1: the purpose's job in its loan. Missing with `loanId` = repayment (Phase 2). */
+  loanRole?: GroupFundLoanRole;
 }
 
 export interface GroupFundMember {
@@ -102,7 +128,17 @@ export interface GroupFundTotals {
   payouts: number;
   transfersIn: number;
   transfersOut: number;
-  /** opening + contributions + transfersIn − payouts − transfersOut. */
+  /**
+   * Group Loan Phase 2.1 — optional buckets, missing (= 0) on every fund
+   * without a loan, so existing documents stay valid. Created by increment().
+   */
+  loanDisbursed?: number;
+  advances?: number;
+  advancesRepaid?: number;
+  /**
+   * opening + contributions + transfersIn − payouts − transfersOut
+   *   + loanDisbursed + advances − advancesRepaid.
+   */
   held: number;
 }
 

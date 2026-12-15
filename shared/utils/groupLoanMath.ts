@@ -585,11 +585,72 @@ export function rebuildGroupLoanTotals(
   };
 }
 
+export type GroupLoanFundingTotals = {
+  /** The bank's actual disbursement, net of reversals. */
+  disbursed: number;
+  /** Organiser advances, net of reversals. */
+  advanced: number;
+  /** Advances paid back to the organiser, net of reversals. */
+  advanceRepaid: number;
+};
+
+const FUNDING_KEYS = {
+  loan_disbursement: "disbursed",
+  organiser_advance: "advanced",
+  advance_repayment: "advanceRepaid",
+} as const;
+type FundingKind = keyof typeof FUNDING_KEYS;
+const isFundingKind = (kind: unknown): kind is FundingKind => typeof kind === "string" && kind in FUNDING_KEYS;
+
+/**
+ * Phase 2.1: the loan's disbursement and organiser-advance totals from the
+ * history. Each event of these kinds with this `loanId` counts once; a
+ * reversal takes back exactly its original's amount. Malformed rows (a
+ * reversal of an unknown event, a second undo, an amount that differs from
+ * the original) are listed, never guessed.
+ */
+export function rebuildGroupLoanFundingTotals(
+  events: readonly GroupLoanEventLike[],
+  loan: Pick<GroupLoan, "id">
+): { totals: GroupLoanFundingTotals; invalidEventIds: string[] } {
+  const sums: Record<keyof GroupLoanFundingTotals, number> = { disbursed: 0, advanced: 0, advanceRepaid: 0 };
+  const originals = new Map<string, { key: keyof GroupLoanFundingTotals; paise: number }>();
+  const reversed = new Set<string>();
+  const invalidEventIds: string[] = [];
+  for (const event of events) {
+    if (isFundingKind(event.kind) && event.loanId === loan.id) {
+      if (!isNonNegativeMoney(event.amount) || event.amount <= 0) {
+        invalidEventIds.push(event.id);
+        continue;
+      }
+      const key = FUNDING_KEYS[event.kind];
+      const paise = toPaise(event.amount);
+      originals.set(event.id, { key, paise });
+      sums[key] += paise;
+    } else if (event.kind === "reversal" && isFundingKind(event.reversedKind)) {
+      const original = event.reversalOf ? originals.get(event.reversalOf) : undefined;
+      if (!original && event.loanId !== loan.id) continue;
+      if (!original || reversed.has(event.reversalOf!) || toPaise(event.amount) !== original.paise) {
+        invalidEventIds.push(event.id);
+        continue;
+      }
+      reversed.add(event.reversalOf!);
+      sums[original.key] -= original.paise;
+    }
+  }
+  return {
+    totals: { disbursed: fromPaise(sums.disbursed), advanced: fromPaise(sums.advanced), advanceRepaid: fromPaise(sums.advanceRepaid) },
+    invalidEventIds,
+  };
+}
+
 /**
  * Compares a loan's stored totals with its history. Empty = the stored
  * numbers are exactly what the repayments add up to. Also reports a history
  * that repays more principal than was borrowed, and every event that could
- * not be counted (`events.<id>`).
+ * not be counted (`events.<id>`). Phase 2.1: also the disbursement and
+ * advance totals (missing = 0), and advances paid back beyond what was
+ * advanced.
  */
 export function reconcileGroupLoan(
   loan: Pick<GroupLoan, "id" | "principal" | "totals">,
@@ -604,8 +665,16 @@ export function reconcileGroupLoan(
   if (totals.outstanding < -0.005) {
     diffs.push({ field: "totals.outstanding.belowZero", stored: roundMoney(loan.totals?.outstanding ?? 0), expected: 0 });
   }
+  const funding = rebuildGroupLoanFundingTotals(events, loan);
+  for (const key of ["disbursed", "advanced", "advanceRepaid"] as const) {
+    const stored = roundMoney(loan.totals?.[key] ?? 0);
+    if (Math.abs(stored - funding.totals[key]) > 0.005) diffs.push({ field: `totals.${key}`, stored, expected: funding.totals[key] });
+  }
+  if (funding.totals.advanceRepaid - funding.totals.advanced > 0.005) {
+    diffs.push({ field: "totals.advanceRepaid.exceedsAdvanced", stored: funding.totals.advanceRepaid, expected: funding.totals.advanced });
+  }
   const byId = new Map(events.map((e) => [e.id, e]));
-  for (const id of invalidEventIds) {
+  for (const id of [...invalidEventIds, ...funding.invalidEventIds]) {
     const e = byId.get(id)!;
     diffs.push({
       field: `events.${id}`,

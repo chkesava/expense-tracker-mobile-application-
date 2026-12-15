@@ -108,8 +108,24 @@ function baseEffect(
       if (accountId) accountDeltas[accountId] = -amount;
       if (toAccountId) accountDeltas[toAccountId] = (accountDeltas[toAccountId] ?? 0) + amount;
       return { buckets: {}, heldDelta: 0, accountDeltas };
+    // Group Loan Phase 2.1.
+    case "loan_disbursement":
+      // The bank's money lands in the account for the group: held rises with the balance.
+      if (accountId) accountDeltas[accountId] = amount;
+      return { buckets: { loanDisbursed: amount }, heldDelta: amount, accountDeltas };
+    case "organiser_advance":
+      // The organiser's own money in `accountId` becomes the group's (no balance change).
+      if (accountId) accountDeltas[accountId] = amount;
+      return { buckets: { advances: amount }, heldDelta: amount, accountDeltas };
+    case "advance_repayment":
+      // Group money in `accountId` becomes the organiser's again (no balance change).
+      if (accountId) accountDeltas[accountId] = -amount;
+      return { buckets: { advancesRepaid: amount }, heldDelta: -amount, accountDeltas };
   }
 }
+
+/** Group Loan Phase 2.1: totals buckets that are missing (= 0) on funds without a loan. */
+export const OPTIONAL_GROUP_FUND_BUCKETS = ["loanDisbursed", "advances", "advancesRepaid"] as const;
 
 function negate(effect: GroupFundEffect): GroupFundEffect {
   const buckets: Partial<Record<Bucket, number>> = {};
@@ -134,7 +150,7 @@ export function groupFundEventEffect(event: EffectInput): GroupFundEffect {
 function applyToTotals(totals: GroupFundTotals, effect: GroupFundEffect): GroupFundTotals {
   const next = { ...totals };
   for (const [k, v] of Object.entries(effect.buckets)) {
-    next[k as Bucket] = roundMoney(next[k as Bucket] + (v as number));
+    next[k as Bucket] = roundMoney((next[k as Bucket] ?? 0) + (v as number));
   }
   next.held = roundMoney(next.held + effect.heldDelta);
   return next;
@@ -197,7 +213,7 @@ export function reconcileGroupFund(
     const e = roundMoney(want ?? 0);
     if (Math.abs(s - e) > 0.005) diffs.push({ field, stored: s, expected: e });
   };
-  const keys = Object.keys(emptyGroupFundTotals()) as (keyof GroupFundTotals)[];
+  const keys = [...Object.keys(emptyGroupFundTotals()), ...OPTIONAL_GROUP_FUND_BUCKETS] as (keyof GroupFundTotals)[];
   for (const k of keys) compare(`totals.${k}`, fund.totals?.[k], expected.totals[k]);
   const purposeIds = new Set([...Object.keys(fund.byPurpose ?? {}), ...Object.keys(expected.byPurpose)]);
   for (const id of purposeIds) {

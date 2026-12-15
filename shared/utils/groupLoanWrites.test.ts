@@ -159,8 +159,9 @@ describe("buildCreateGroupLoan", () => {
     expect(p.fields.activeLoanId).toBe("L1");
     expect(p.fields.purposes).toEqual([
       { id: "podupu", name: "Podupu", cadence: "monthly", expectedPerMember: 100 },
-      { id: "L1-loan", name: "SBI loan", cadence: "monthly", loanId: "L1" },
-      { id: "L1-sav", name: "SBI loan savings", cadence: "monthly" },
+      { id: "L1-prc", name: "SBI loan proceeds", cadence: "adhoc", loanId: "L1", loanRole: "proceeds" },
+      { id: "L1-loan", name: "SBI loan", cadence: "monthly", loanId: "L1", loanRole: "repayment" },
+      { id: "L1-sav", name: "SBI loan savings", cadence: "monthly", loanId: "L1", loanRole: "savings" },
     ]);
     const projection = projectGroupLoanSchedule({ principal: 120_000, annualRatePct: 12, tenureMonths: 12, firstPeriod: "2026-01" });
     if (!projection.ok) throw new Error("projection");
@@ -175,6 +176,7 @@ describe("buildCreateGroupLoan", () => {
         schemaVersion: 1,
         purposeId: "L1-loan",
         savingsPurposeId: "L1-sav",
+        proceedsPurposeId: "L1-prc",
         status: "active",
         mode: "total",
         principal: 120_000,
@@ -217,7 +219,7 @@ describe("buildCreateGroupLoan", () => {
 
   it("no savings purpose unless savings are set", () => {
     const p = plan(buildCreateGroupLoan(ctx(), baseFund(), loanInput({ savingsPerMember: undefined })));
-    expect((p.fields.purposes as { id: string }[]).map((x) => x.id)).toEqual(["podupu", "L1-loan"]);
+    expect((p.fields.purposes as { id: string }[]).map((x) => x.id)).toEqual(["podupu", "L1-prc", "L1-loan"]);
     expect(p.loan!.fields).not.toHaveProperty("savingsPurposeId");
   });
 
@@ -474,13 +476,18 @@ describe("buildCloseGroupLoan and a later loan", () => {
     const s = repaidInFull();
     const p = plan(buildCloseGroupLoan(ctx("close"), s.fund, s.loans.L1));
     expect(p.fields.activeLoanId).toBeNull();
-    expect((p.fields.purposes as { id: string; archived?: boolean }[]).find((x) => x.id === "L1-loan")).toEqual({
+    const after = p.fields.purposes as { id: string; archived?: boolean }[];
+    expect(after.find((x) => x.id === "L1-loan")).toEqual({
       id: "L1-loan",
       name: "SBI loan",
       cadence: "monthly",
       archived: true,
       loanId: "L1",
+      loanRole: "repayment",
     });
+    // Proceeds are archived too; savings stay open for the members.
+    expect(after.find((x) => x.id === "L1-prc")!.archived).toBe(true);
+    expect(after.find((x) => x.id === "L1-sav")!.archived).toBeUndefined();
     expect(p.version).toEqual({ kind: "expect", next: s.fund.version! + 1 });
     expect(p.loan).toEqual({
       loanId: "L1",

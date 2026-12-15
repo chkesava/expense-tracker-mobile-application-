@@ -122,6 +122,12 @@ export interface GroupLoanTotals {
   interestPaid: number;
   /** principal − principalRepaid. */
   outstanding: number;
+  /** Phase 2.1: the actual amount the bank paid out (≤ principal). Missing = nothing recorded. */
+  disbursed?: number;
+  /** Phase 2.1: organiser advances put toward repayments. */
+  advanced?: number;
+  /** Phase 2.1: advances the group has paid back. advanced − advanceRepaid is still owed to the organiser. */
+  advanceRepaid?: number;
 }
 
 export interface GroupLoan {
@@ -134,6 +140,8 @@ export interface GroupLoan {
   purposeId: string;
   /** Optional separate Group Fund purpose for thrift / savings. */
   savingsPurposeId?: string;
+  /** Phase 2.1: the purpose the bank's disbursement goes into. */
+  proceedsPurposeId?: string;
   status: GroupLoanStatus;
   mode: GroupLoanMode;
   principalPerMember?: number;
@@ -153,6 +161,8 @@ export interface GroupLoan {
   version?: number;
   createdAtMs?: number;
   closedAtMs?: number;
+  /** Phase 2.1: set when a closed loan was explicitly reopened for a correction. */
+  reopenedAtMs?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

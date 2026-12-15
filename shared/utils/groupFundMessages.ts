@@ -80,6 +80,16 @@ const ISSUE_TEXT: Record<GroupFundIssue, string> = {
   split_invalid: "Enter principal and interest as amounts of zero or more.",
   split_mismatch: "Principal and interest must add up to the amount paid.",
   exceeds_outstanding: "That's more principal than the loan has outstanding.",
+  // Group Loan (Phase 2.1).
+  loan_already_disbursed: "This loan's disbursement is already recorded. Undo it first to correct it.",
+  exceeds_principal: "That's more than the loan's sanctioned amount.",
+  loan_proceeds_bank_only: "Loan proceeds hold only the bank's disbursement.",
+  advance_invalid: "Enter an advance of no more than the repayment.",
+  exceeds_advance: "That's more than the group still owes you.",
+  advance_already_repaid: "Part of this advance was already paid back. Undo that first.",
+  loan_transfer_not_allowed: "Money can't be moved into loan proceeds.",
+  transfer_reason_required: "Confirm the move and give a reason. It affects a loan's money.",
+  loan_correction_invalid: "A closed loan's repayment can only be corrected with the same principal. Reopen the loan to change it.",
 };
 
 /** The first issue as a sentence for a toast. */
@@ -96,6 +106,9 @@ export const GROUP_FUND_EVENT_LABELS: Record<GroupFundEventKind, string> = {
   transfer_in: "Moved in",
   account_move: "Moved between accounts",
   reversal: "Correction",
+  loan_disbursement: "Loan received",
+  organiser_advance: "Organiser advance",
+  advance_repayment: "Advance paid back",
 };
 
 export type GroupFundEventRow = {
@@ -146,6 +159,13 @@ export function describeGroupFundEvent(
       const undone = event.reversedKind ? GROUP_FUND_EVENT_LABELS[event.reversedKind].toLowerCase() : "entry";
       return { title: `Correction: ${undone} undone`, detail: [member, purpose].filter(Boolean).join(" · "), heldDelta };
     }
+    // Group Loan Phase 2.1.
+    case "loan_disbursement":
+      return { title: "Loan received", detail: [purpose, account && `into ${account}`, event.reference].filter(Boolean).join(" · "), heldDelta };
+    case "organiser_advance":
+      return { title: "Organiser advance", detail: [purpose, account && `from ${account}`, "your own money"].filter(Boolean).join(" · "), heldDelta };
+    case "advance_repayment":
+      return { title: "Advance paid back", detail: [purpose, account && `in ${account}`].filter(Boolean).join(" · "), heldDelta };
   }
 }
 

@@ -12,6 +12,7 @@ import {
   type GroupFund,
   type GroupFundCadence,
   type GroupFundEventKind,
+  type GroupFundLoanRole,
   type GroupFundMember,
   type GroupFundPurpose,
   type GroupFundStatus,
@@ -77,6 +78,21 @@ export type GroupFundIssue =
   | "member_not_in_allocation"
   /** The member isn't part of the fund in that month (not joined yet, or left). */
   | "member_not_owing"
+  // Group Loan Phase 2.1 (docs/GROUP_LOAN_PHASE_2_1.md).
+  /** R1: one actual disbursement per loan. */
+  | "loan_already_disbursed"
+  | "exceeds_principal"
+  /** Proceeds hold only the bank's disbursement: no dues, openings or transfers in. */
+  | "loan_proceeds_bank_only"
+  | "advance_invalid"
+  | "exceeds_advance"
+  /** The advance was already (partly) paid back; undo that first. */
+  | "advance_already_repaid"
+  | "loan_transfer_not_allowed"
+  /** A transfer touching a loan purpose needs explicit authorisation and a reason. */
+  | "transfer_reason_required"
+  /** A closed loan's repayment can only be corrected by a replacement that keeps it fully repaid. */
+  | "loan_correction_invalid"
   | GroupLoanIssue;
 
 /** Parse a typed amount ("6,000", "₹ 100.50") into a number, or NaN. */
@@ -183,6 +199,7 @@ const GROUP_FUND_ENTRY_SOURCES: readonly string[] = [
   "group_fund_payout",
   "group_fund_move",
   "group_fund_reversal",
+  "group_fund_loan_disbursement",
 ] satisfies AccountEntrySource[];
 
 /** True for an `accountEntries` row posted by Group Funds (money held for others). */
@@ -207,6 +224,16 @@ export function memberOwesIn(member: GroupFundMember, period: string): boolean {
   if (member.leftPeriod) return period < member.leftPeriod;
   // Archived before join/leave months existed: no longer owes anything.
   return !member.archived;
+}
+
+/**
+ * Group Loan Phase 2.1: a purpose's job in its loan, or undefined for an
+ * ordinary purpose. A Phase 2 purpose with `loanId` and no role is the
+ * repayment purpose.
+ */
+export function purposeLoanRole(purpose: Pick<GroupFundPurpose, "loanId" | "loanRole"> | undefined): GroupFundLoanRole | undefined {
+  if (!purpose?.loanId) return undefined;
+  return purpose.loanRole ?? "repayment";
 }
 
 export function groupFundStatus(fund: Pick<GroupFund, "status">): GroupFundStatus {
