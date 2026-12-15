@@ -74,6 +74,12 @@ export interface GroupFundPurpose {
   expectedPerMember?: number;
   target?: number;
   archived?: boolean;
+  /**
+   * Group Loan Phase 2: set on a loan's repayment purpose (the loan's id).
+   * Money here moves only as that loan's dues and bank repayments. Fixed at
+   * creation; an edit can't add, change or remove it.
+   */
+  loanId?: string;
 }
 
 export interface GroupFundMember {
@@ -116,6 +122,12 @@ export interface GroupFund {
   byPurpose: Record<string, GroupFundTotals>;
   /** Held money per real account, for reconciliation. Opening money without an account is not here. */
   heldByAccount: Record<string, number>;
+  /**
+   * Group Loan Phase 2: the fund's one active loan (`groupFundLoans/{id}`).
+   * Missing or null = no active loan. Set and cleared by config-style writes
+   * (literal `version`), so two devices can't both start a loan.
+   */
+  activeLoanId?: string | null;
   schemaVersion?: number;
   /** +1 on every write. Config edits write a literal next value, so a stale edit is rejected. */
   version?: number;
@@ -166,6 +178,14 @@ export interface GroupFundEvent {
   reversalOf?: string;
   /** reversal: a copy of the undone event's kind, so totals can be rebuilt from this row alone. */
   reversedKind?: Exclude<GroupFundEventKind, "reversal">;
+  /**
+   * Group Loan Phase 2. A contribution with `loanId` is a member's loan dues;
+   * a payout with `loanId` is an actual bank repayment and also carries
+   * `principalPart` + `interestPart` (= `amount`). A reversal copies all three.
+   */
+  loanId?: string;
+  principalPart?: number;
+  interestPart?: number;
   actorUid: string;
   createdAtMs: number;
   createdAt?: unknown;

@@ -19,6 +19,7 @@ import {
 } from "../types/groupFund";
 import { isValidDateKey, isValidMonthKey } from "./dates";
 import { parseGoalAmount, validatePositiveAmount } from "./goalModel";
+import type { GroupLoanIssue } from "./groupLoanMath";
 
 export type GroupFundIssue =
   | "name_required"
@@ -57,7 +58,26 @@ export type GroupFundIssue =
   | "exceeds_account_held"
   | "reversal_not_allowed"
   | "already_reversed"
-  | "no_change";
+  | "no_change"
+  // Group Loan Phase 2 (docs/GROUP_LOAN_PHASE_2.md).
+  /** The fund already has an active loan; close it first. */
+  | "loan_active_exists"
+  /** This loan id was already used in this fund. */
+  | "loan_exists"
+  | "loan_unknown"
+  /** Money for a loan's purpose must go through that loan (dues / repayment builders). */
+  | "loan_required"
+  | "loan_repayment_required"
+  | "loan_purpose_mismatch"
+  /** A loan's purpose can't be archived, given an expected amount, or re-linked by an edit. */
+  | "loan_purpose_locked"
+  | "loan_period_outside_schedule"
+  | "loan_outstanding"
+  | "allocation_missing"
+  | "member_not_in_allocation"
+  /** The member isn't part of the fund in that month (not joined yet, or left). */
+  | "member_not_owing"
+  | GroupLoanIssue;
 
 /** Parse a typed amount ("6,000", "₹ 100.50") into a number, or NaN. */
 export const parseGroupFundAmount = parseGoalAmount;

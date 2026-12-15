@@ -1,0 +1,681 @@
+/**
+ * Group Loan calculation engine (Phase 1, docs/GROUP_LOAN_PHASE_1.md).
+ * Pure: no React Native, no Firestore.
+ *
+ * - Principal (per member × participants, or the group total).
+ * - Monthly reducing-balance projection, frozen by `GROUP_LOAN_CALC_VERSION`.
+ * - Equal per-member dues, exact to the paisa, remainder by sorted member id.
+ * - Effective-dated allocations (append-only; never rewrite an earlier month).
+ * - Actual repayments: split validation, totals rebuild and reconciliation.
+ *
+ * Money is handled in whole paise inside every loop and sum, so totals add
+ * up exactly; rupee values are produced with `roundMoney` / `paise / 100`.
+ *
+ * The projection mirrors `simulateWhatIfLoan` (whatIfLoan.ts) but is kept
+ * separate on purpose: a stored schedule is pinned to its `calcVersion`, so a
+ * change to What-If must never move it (and vice versa).
+ */
+
+import {
+  GROUP_LOAN_CALC_VERSION,
+  GROUP_LOAN_LIMITS,
+  GROUP_LOAN_MODES,
+  type GroupLoan,
+  type GroupLoanAllocation,
+  type GroupLoanEventLike,
+  type GroupLoanMode,
+  type GroupLoanRepaymentSplit,
+  type GroupLoanScheduleRow,
+  type GroupLoanTermsInput,
+  type GroupLoanTotals,
+} from "../types/groupFundLoan";
+import { isValidMonthKey, shiftMonthKey } from "./dates";
+import { validatePositiveAmount } from "./goalModel";
+import type { GroupFundDifference } from "./groupFundMath";
+import { isSafeKey } from "./groupFundModel";
+import { roundMoney } from "./money";
+
+export type GroupLoanIssue =
+  | "mode_invalid"
+  | "principal_invalid"
+  | "principal_not_positive"
+  | "principal_too_large"
+  | "principal_too_precise"
+  /** Less than ₹1 of principal per installment: the projection would pay off early. */
+  | "principal_too_small"
+  | "participants_invalid"
+  | "participants_mismatch"
+  | "rate_invalid"
+  | "tenure_invalid"
+  | "period_invalid"
+  | "amount_invalid"
+  | "amount_not_positive"
+  | "amount_too_large"
+  | "amount_too_precise"
+  | "members_required"
+  | "member_invalid"
+  | "member_duplicate"
+  | "too_many_members"
+  | "savings_invalid"
+  | "approval_required"
+  | "note_too_long"
+  | "loan_closed"
+  /** The first allocation must start in the loan's first installment month. */
+  | "allocation_must_start_loan"
+  | "allocation_after_loan"
+  /** Append-only: a new allocation must start after the latest one. */
+  | "allocation_not_after_previous"
+  /** A change can't start before the current month (it would rewrite a past month). */
+  | "allocation_retroactive"
+  | "too_many_allocations"
+  | "allocation_unchanged"
+  | "split_invalid"
+  | "split_mismatch"
+  | "exceeds_outstanding";
+
+type Result<T> = ({ ok: true } & T) | { ok: false; issues: GroupLoanIssue[] };
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+const toPaise = (rupees: number) => Math.round(roundMoney(rupees) * 100);
+const fromPaise = (paise: number) => paise / 100;
+
+/** A money issue from the shared validator, renamed with `prefix`. */
+function amountIssues(value: unknown, prefix: "principal" | "amount"): GroupLoanIssue[] {
+  return validatePositiveAmount(value).map((issue) => issue.replace(/^amount/, prefix) as GroupLoanIssue);
+}
+
+function hasAtMostTwoDecimals(value: number): boolean {
+  return Math.abs(value * 100 - Math.round(value * 100)) < 1e-6;
+}
+
+/** Finite, ≥ 0, at most two decimals. */
+function isNonNegativeMoney(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && hasAtMostTwoDecimals(value);
+}
+
+export function isGroupLoanMode(value: unknown): value is GroupLoanMode {
+  return typeof value === "string" && (GROUP_LOAN_MODES as readonly string[]).includes(value);
+}
+
+export function validateAnnualRate(rate: unknown): GroupLoanIssue[] {
+  if (typeof rate !== "number" || !Number.isFinite(rate)) return ["rate_invalid"];
+  if (rate < 0 || rate > GROUP_LOAN_LIMITS.maxAnnualRatePct) return ["rate_invalid"];
+  const scale = 10 ** GROUP_LOAN_LIMITS.ratePrecisionDecimals;
+  if (Math.abs(rate * scale - Math.round(rate * scale)) > 1e-6) return ["rate_invalid"];
+  return [];
+}
+
+export function validateTenure(months: unknown): GroupLoanIssue[] {
+  return typeof months === "number" && Number.isInteger(months) && months >= 1 && months <= GROUP_LOAN_LIMITS.maxTenureMonths
+    ? []
+    : ["tenure_invalid"];
+}
+
+export function validateParticipantCount(count: unknown): GroupLoanIssue[] {
+  return typeof count === "number" && Number.isInteger(count) && count >= 1 && count <= GROUP_LOAN_LIMITS.maxParticipants
+    ? []
+    : ["participants_invalid"];
+}
+
+function validateMonth(period: unknown): GroupLoanIssue[] {
+  return typeof period === "string" && isValidMonthKey(period) ? [] : ["period_invalid"];
+}
+
+/** Non-empty, unique, safe member ids within the participant limit. */
+export function validateMemberIds(memberIds: unknown): GroupLoanIssue[] {
+  if (!Array.isArray(memberIds) || memberIds.length === 0) return ["members_required"];
+  if (memberIds.length > GROUP_LOAN_LIMITS.maxParticipants) return ["too_many_members"];
+  if (!memberIds.every((id) => isSafeKey(id))) return ["member_invalid"];
+  if (new Set(memberIds).size !== memberIds.length) return ["member_duplicate"];
+  return [];
+}
+
+// ---------------------------------------------------------------------------
+// A. Principal
+// ---------------------------------------------------------------------------
+
+export type GroupLoanPrincipalInput = Pick<
+  GroupLoanTermsInput,
+  "mode" | "principalPerMember" | "groupPrincipal" | "participantCount"
+>;
+
+/**
+ * The group's total principal.
+ *   per_member: principalPerMember × participantCount (exact, in paise)
+ *   total:      groupPrincipal
+ */
+export function groupLoanPrincipal(input: GroupLoanPrincipalInput): Result<{ principal: number }> {
+  if (!isGroupLoanMode(input.mode)) return { ok: false, issues: ["mode_invalid"] };
+  const issues = validateParticipantCount(input.participantCount);
+  if (input.mode === "per_member") {
+    issues.push(...amountIssues(input.principalPerMember, "principal"));
+    if (issues.length > 0) return { ok: false, issues };
+    const principal = fromPaise(toPaise(input.principalPerMember!) * input.participantCount);
+    if (principal > GROUP_LOAN_LIMITS.maxAmount) return { ok: false, issues: ["principal_too_large"] };
+    return { ok: true, principal };
+  }
+  issues.push(...amountIssues(input.groupPrincipal, "principal"));
+  if (issues.length > 0) return { ok: false, issues };
+  return { ok: true, principal: roundMoney(input.groupPrincipal!) };
+}
+
+// ---------------------------------------------------------------------------
+// B. Reducing-balance projection
+// ---------------------------------------------------------------------------
+
+export type GroupLoanScheduleInput = {
+  principal: number;
+  annualRatePct: number;
+  tenureMonths: number;
+  /** YYYY-MM of the first installment. */
+  firstPeriod: string;
+};
+
+export type GroupLoanProjection = {
+  calcVersion: number;
+  principal: number;
+  monthlyRate: number;
+  /** The regular installment (rows other than the last). */
+  installment: number;
+  rows: GroupLoanScheduleRow[];
+  totalInterest: number;
+  totalPayment: number;
+};
+
+export function validateScheduleInput(input: GroupLoanScheduleInput): GroupLoanIssue[] {
+  const issues = [
+    ...amountIssues(input.principal, "principal"),
+    ...validateAnnualRate(input.annualRatePct),
+    ...validateTenure(input.tenureMonths),
+    ...validateMonth(input.firstPeriod),
+  ];
+  if (issues.length === 0 && input.principal < input.tenureMonths) issues.push("principal_too_small");
+  return issues;
+}
+
+/**
+ * The projected schedule, calcVersion 1:
+ *   r   = annualRatePct / 12 / 100
+ *   EMI = P·r·(1+r)^n / ((1+r)^n − 1), or P / n when r = 0; rounded to the paisa
+ *   each row: interest = round(opening × r); principal = EMI − interest
+ *             (never more than the opening balance, never below 0)
+ *   last row: principal = the whole remaining balance, so closing = 0 and the
+ *             principal column adds up to P exactly; its payment absorbs every
+ *             rounding difference.
+ * Row i is due in firstPeriod + i months. A projection is never evidence that
+ * anything was paid.
+ */
+export function projectGroupLoanSchedule(input: GroupLoanScheduleInput): Result<{ projection: GroupLoanProjection }> {
+  const issues = validateScheduleInput(input);
+  if (issues.length > 0) return { ok: false, issues };
+
+  const n = input.tenureMonths;
+  const r = input.annualRatePct / 12 / 100;
+  const principalPaise = toPaise(input.principal);
+  let emi: number;
+  if (r === 0) {
+    emi = input.principal / n;
+  } else {
+    const growth = Math.pow(1 + r, n);
+    emi = (input.principal * r * growth) / (growth - 1);
+  }
+  const installmentPaise = toPaise(emi);
+
+  const rows: GroupLoanScheduleRow[] = [];
+  let balance = principalPaise;
+  let interestSum = 0;
+  let paymentSum = 0;
+  for (let i = 0; i < n; i += 1) {
+    const opening = balance;
+    const interest = toPaise(fromPaise(opening) * r);
+    const last = i === n - 1;
+    const principal = last ? opening : Math.max(0, Math.min(opening, installmentPaise - interest));
+    const payment = interest + principal;
+    balance = opening - principal;
+    interestSum += interest;
+    paymentSum += payment;
+    rows.push({
+      installment: i + 1,
+      period: shiftMonthKey(input.firstPeriod, i),
+      opening: fromPaise(opening),
+      interest: fromPaise(interest),
+      principal: fromPaise(principal),
+      payment: fromPaise(payment),
+      closing: fromPaise(balance),
+    });
+  }
+
+  return {
+    ok: true,
+    projection: {
+      calcVersion: GROUP_LOAN_CALC_VERSION,
+      principal: fromPaise(principalPaise),
+      monthlyRate: r,
+      installment: fromPaise(installmentPaise),
+      rows,
+      totalInterest: fromPaise(interestSum),
+      totalPayment: fromPaise(paymentSum),
+    },
+  };
+}
+
+/** Principal + terms + schedule, from what the user entered. */
+export function projectGroupLoan(
+  input: GroupLoanTermsInput
+): Result<{ principal: number; projection: GroupLoanProjection }> {
+  const principal = groupLoanPrincipal(input);
+  const issues: GroupLoanIssue[] = principal.ok ? [] : [...principal.issues];
+  issues.push(...validateAnnualRate(input.annualRatePct), ...validateTenure(input.tenureMonths), ...validateMonth(input.firstPeriod));
+  if (!principal.ok || issues.length > 0) return { ok: false, issues: [...new Set(issues)] };
+  const projected = projectGroupLoanSchedule({
+    principal: principal.principal,
+    annualRatePct: input.annualRatePct,
+    tenureMonths: input.tenureMonths,
+    firstPeriod: input.firstPeriod,
+  });
+  if (!projected.ok) return projected;
+  return { ok: true, principal: principal.principal, projection: projected.projection };
+}
+
+export function scheduleRowFor(
+  loan: Pick<GroupLoan, "schedule">,
+  period: string
+): GroupLoanScheduleRow | null {
+  return loan.schedule.find((row) => row.period === period) ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// C. Equal allocation
+// ---------------------------------------------------------------------------
+
+/**
+ * Splits `total` equally across `memberIds`, exact to the paisa. Each member
+ * gets floor(total / n) paise; the leftover paise go one each to the first
+ * members in sorted id order, so every device produces the same split and the
+ * dues add up to `total` exactly.
+ */
+export function allocateEqually(total: number, memberIds: readonly string[]): Result<{ dues: Record<string, number> }> {
+  const issues = [...amountIssues(total, "amount"), ...validateMemberIds(memberIds)];
+  if (issues.length > 0) return { ok: false, issues };
+  const totalPaise = toPaise(total);
+  const sorted = [...memberIds].sort();
+  const base = Math.floor(totalPaise / sorted.length);
+  const remainder = totalPaise - base * sorted.length;
+  const dues: Record<string, number> = {};
+  sorted.forEach((id, index) => {
+    dues[id] = fromPaise(base + (index < remainder ? 1 : 0));
+  });
+  return { ok: true, dues };
+}
+
+// ---------------------------------------------------------------------------
+// D. Effective-dated allocation
+// ---------------------------------------------------------------------------
+
+export function validateGroupLoanAllocation(allocation: GroupLoanAllocation): GroupLoanIssue[] {
+  const issues = [...validateMonth(allocation.effectivePeriod), ...validateMemberIds(allocation.memberIds)];
+  if (allocation.savingsPerMember !== undefined && validatePositiveAmount(allocation.savingsPerMember).length > 0) {
+    issues.push("savings_invalid");
+  }
+  if (
+    typeof allocation.approvedAtMs !== "number" ||
+    !Number.isFinite(allocation.approvedAtMs) ||
+    allocation.approvedAtMs <= 0 ||
+    typeof allocation.approvedBy !== "string" ||
+    allocation.approvedBy.trim() === ""
+  ) {
+    issues.push("approval_required");
+  }
+  if ((allocation.note ?? "").length > GROUP_LOAN_LIMITS.allocationNoteMax) issues.push("note_too_long");
+  return issues;
+}
+
+/**
+ * The allocation in force for `period`: the one with the latest
+ * `effectivePeriod` on or before it (on a tie, the later entry). Null before
+ * the first allocation. Earlier months keep resolving to their own allocation,
+ * so a later change never rewrites them.
+ */
+export function allocationFor(
+  loan: Pick<GroupLoan, "allocations">,
+  period: string
+): GroupLoanAllocation | null {
+  let found: GroupLoanAllocation | null = null;
+  for (const allocation of loan.allocations) {
+    if (allocation.effectivePeriod > period) continue;
+    if (!found || allocation.effectivePeriod >= found.effectivePeriod) found = allocation;
+  }
+  return found;
+}
+
+export type GroupLoanMemberDues = {
+  period: string;
+  row: GroupLoanScheduleRow;
+  allocation: GroupLoanAllocation;
+  /** Each member's share of the projected installment for `period`. */
+  dues: Record<string, number>;
+  /** Separate thrift / savings per member, when set. Not part of `dues`. */
+  savingsPerMember: number | null;
+};
+
+/**
+ * What each member owes toward the loan for `period`: the frozen schedule
+ * row's payment split equally across the allocation in force that month.
+ * Null when the month has no installment or no allocation.
+ */
+export function memberDuesFor(
+  loan: Pick<GroupLoan, "schedule" | "allocations">,
+  period: string
+): GroupLoanMemberDues | null {
+  const row = scheduleRowFor(loan, period);
+  const allocation = allocationFor(loan, period);
+  if (!row || !allocation) return null;
+  const split = allocateEqually(row.payment, allocation.memberIds);
+  if (!split.ok) return null;
+  return { period, row, allocation, dues: split.dues, savingsPerMember: allocation.savingsPerMember ?? null };
+}
+
+function cleanAllocation(allocation: GroupLoanAllocation): GroupLoanAllocation {
+  const out: GroupLoanAllocation = {
+    effectivePeriod: allocation.effectivePeriod,
+    memberIds: [...allocation.memberIds].sort(),
+    approvedAtMs: allocation.approvedAtMs,
+    approvedBy: allocation.approvedBy.trim(),
+  };
+  if (allocation.savingsPerMember !== undefined) out.savingsPerMember = roundMoney(allocation.savingsPerMember);
+  const note = (allocation.note ?? "").trim();
+  if (note) out.note = note;
+  return out;
+}
+
+/** The first allocation, created with the loan: every participant, from the first installment. */
+export function initialGroupLoanAllocation(
+  terms: Pick<GroupLoanTermsInput, "participantCount" | "firstPeriod">,
+  allocation: GroupLoanAllocation
+): Result<{ allocation: GroupLoanAllocation }> {
+  const issues = validateGroupLoanAllocation(allocation);
+  if (allocation.effectivePeriod !== terms.firstPeriod) issues.push("allocation_must_start_loan");
+  if (Array.isArray(allocation.memberIds) && allocation.memberIds.length !== terms.participantCount) {
+    issues.push("participants_mismatch");
+  }
+  if (issues.length > 0) return { ok: false, issues };
+  return { ok: true, allocation: cleanAllocation(allocation) };
+}
+
+/**
+ * Appends an approved membership change. The list is append-only:
+ *   - it starts after the latest existing allocation and no earlier than
+ *     `currentPeriod`, so no past month's dues change;
+ *   - it starts within the schedule;
+ *   - it must actually change who shares the loan or the savings amount.
+ * Earlier allocations are returned untouched.
+ */
+export function appendGroupLoanAllocation(
+  loan: Pick<GroupLoan, "status" | "firstPeriod" | "schedule" | "allocations">,
+  change: GroupLoanAllocation,
+  currentPeriod: string
+): Result<{ allocations: GroupLoanAllocation[] }> {
+  if (loan.status === "closed") return { ok: false, issues: ["loan_closed"] };
+  const issues = [...validateGroupLoanAllocation(change), ...validateMonth(currentPeriod)];
+  if (issues.length > 0) return { ok: false, issues };
+  if (loan.allocations.length >= GROUP_LOAN_LIMITS.maxAllocations) return { ok: false, issues: ["too_many_allocations"] };
+
+  const lastPeriod = loan.schedule[loan.schedule.length - 1]?.period;
+  if (loan.allocations.length === 0) {
+    if (change.effectivePeriod !== loan.firstPeriod) issues.push("allocation_must_start_loan");
+  } else {
+    const latest = loan.allocations.reduce((max, a) => (a.effectivePeriod > max ? a.effectivePeriod : max), "");
+    if (change.effectivePeriod <= latest) issues.push("allocation_not_after_previous");
+    if (change.effectivePeriod < currentPeriod) issues.push("allocation_retroactive");
+    const inForce = allocationFor(loan, change.effectivePeriod);
+    const clean = cleanAllocation(change);
+    if (
+      inForce &&
+      inForce.memberIds.length === clean.memberIds.length &&
+      [...inForce.memberIds].sort().every((id, i) => id === clean.memberIds[i]) &&
+      (inForce.savingsPerMember ?? null) === (clean.savingsPerMember ?? null)
+    ) {
+      issues.push("allocation_unchanged");
+    }
+  }
+  if (!lastPeriod || change.effectivePeriod > lastPeriod) issues.push("allocation_after_loan");
+  if (issues.length > 0) return { ok: false, issues };
+  return { ok: true, allocations: [...loan.allocations, cleanAllocation(change)] };
+}
+
+// ---------------------------------------------------------------------------
+// E. Actual repayments
+// ---------------------------------------------------------------------------
+
+export function emptyGroupLoanTotals(principal: number): GroupLoanTotals {
+  return { principalRepaid: 0, interestPaid: 0, outstanding: roundMoney(principal) };
+}
+
+/**
+ * An actual repayment's split, as entered by the user (the bank's figures).
+ * The split policy itself is not decided here: any principal / interest pair
+ * that adds up to the amount is accepted, as long as principal does not
+ * exceed what is outstanding. Interest-only payments are allowed.
+ */
+export function validateGroupLoanRepayment(split: GroupLoanRepaymentSplit, outstanding: number): GroupLoanIssue[] {
+  const issues = amountIssues(split.amount, "amount");
+  if (!isNonNegativeMoney(split.principalPart) || !isNonNegativeMoney(split.interestPart)) issues.push("split_invalid");
+  if (issues.length > 0) return issues;
+  if (toPaise(split.principalPart) + toPaise(split.interestPart) !== toPaise(split.amount)) return ["split_mismatch"];
+  if (toPaise(split.principalPart) > toPaise(outstanding)) return ["exceeds_outstanding"];
+  return [];
+}
+
+/** A split from the amount paid and the interest the bank charged; the rest is principal. */
+export function splitFromInterest(
+  amount: number,
+  interestPart: number,
+  outstanding: number
+): Result<{ split: GroupLoanRepaymentSplit }> {
+  const amountIssue = amountIssues(amount, "amount");
+  if (amountIssue.length > 0) return { ok: false, issues: amountIssue };
+  if (!isNonNegativeMoney(interestPart) || toPaise(interestPart) > toPaise(amount)) {
+    return { ok: false, issues: ["split_invalid"] };
+  }
+  const split = {
+    amount: roundMoney(amount),
+    interestPart: roundMoney(interestPart),
+    principalPart: fromPaise(toPaise(amount) - toPaise(interestPart)),
+  };
+  const issues = validateGroupLoanRepayment(split, outstanding);
+  return issues.length > 0 ? { ok: false, issues } : { ok: true, split };
+}
+
+/** Totals after one repayment (`sign` −1 undoes it). Pure; stored figures in, stored figures out. */
+export function applyGroupLoanRepayment(
+  totals: GroupLoanTotals,
+  split: Pick<GroupLoanRepaymentSplit, "principalPart" | "interestPart">,
+  sign: 1 | -1 = 1
+): GroupLoanTotals {
+  return {
+    principalRepaid: fromPaise(toPaise(totals.principalRepaid) + sign * toPaise(split.principalPart)),
+    interestPaid: fromPaise(toPaise(totals.interestPaid) + sign * toPaise(split.interestPart)),
+    outstanding: fromPaise(toPaise(totals.outstanding) - sign * toPaise(split.principalPart)),
+  };
+}
+
+/** One signed repayment movement, in paise. */
+type Movement = { eventId: string; period: string; sign: 1 | -1; principal: number; interest: number };
+
+function periodOf(event: Pick<GroupLoanEventLike, "period" | "date">): string {
+  return event.period ?? event.date.slice(0, 7);
+}
+
+function validParts(event: GroupLoanEventLike): { principal: number; interest: number } | null {
+  if (!isNonNegativeMoney(event.principalPart) || !isNonNegativeMoney(event.interestPart)) return null;
+  const principal = toPaise(event.principalPart);
+  const interest = toPaise(event.interestPart);
+  return principal + interest === toPaise(event.amount) ? { principal, interest } : null;
+}
+
+/**
+ * The loan's repayments and their reversals, in history order. A repayment is
+ * a `payout` with this `loanId` and a valid split. A reversal of one negates
+ * exactly what the original did (its own copied split if valid, else the
+ * original's) and counts in the original's month. Malformed rows are listed in
+ * `invalidEventIds`, never guessed.
+ */
+function loanMovements(events: readonly GroupLoanEventLike[], loanId: string) {
+  const repayments = new Map<string, Movement>();
+  const reversed = new Set<string>();
+  const movements: Movement[] = [];
+  const invalidEventIds: string[] = [];
+  for (const event of events) {
+    if (event.kind === "payout" && event.loanId === loanId) {
+      const parts = validParts(event);
+      if (!parts) {
+        invalidEventIds.push(event.id);
+        continue;
+      }
+      const movement: Movement = { eventId: event.id, period: periodOf(event), sign: 1, ...parts };
+      repayments.set(event.id, movement);
+      movements.push(movement);
+    } else if (event.kind === "reversal" && event.reversedKind === "payout") {
+      const original = event.reversalOf ? repayments.get(event.reversalOf) : undefined;
+      if (!original && event.loanId !== loanId) continue;
+      if (!original || reversed.has(original.eventId)) {
+        invalidEventIds.push(event.id);
+        continue;
+      }
+      const own = event.loanId === loanId ? validParts(event) : null;
+      if (own && (own.principal !== original.principal || own.interest !== original.interest)) {
+        invalidEventIds.push(event.id);
+        continue;
+      }
+      reversed.add(original.eventId);
+      movements.push({ ...original, eventId: event.id, sign: -1 });
+    }
+  }
+  return { movements, invalidEventIds };
+}
+
+export type GroupLoanRebuild = {
+  totals: GroupLoanTotals;
+  /** Repayment / reversal events that could not be counted (bad split, unknown target, double undo). */
+  invalidEventIds: string[];
+};
+
+/** The totals a loan should store, from the fund's event history in order. */
+export function rebuildGroupLoanTotals(
+  events: readonly GroupLoanEventLike[],
+  loan: Pick<GroupLoan, "id" | "principal">
+): GroupLoanRebuild {
+  const { movements, invalidEventIds } = loanMovements(events, loan.id);
+  let principal = 0;
+  let interest = 0;
+  for (const m of movements) {
+    principal += m.sign * m.principal;
+    interest += m.sign * m.interest;
+  }
+  return {
+    totals: {
+      principalRepaid: fromPaise(principal),
+      interestPaid: fromPaise(interest),
+      outstanding: fromPaise(toPaise(loan.principal) - principal),
+    },
+    invalidEventIds,
+  };
+}
+
+/**
+ * Compares a loan's stored totals with its history. Empty = the stored
+ * numbers are exactly what the repayments add up to. Also reports a history
+ * that repays more principal than was borrowed, and every event that could
+ * not be counted (`events.<id>`).
+ */
+export function reconcileGroupLoan(
+  loan: Pick<GroupLoan, "id" | "principal" | "totals">,
+  events: readonly GroupLoanEventLike[]
+): GroupFundDifference[] {
+  const { totals, invalidEventIds } = rebuildGroupLoanTotals(events, loan);
+  const diffs: GroupFundDifference[] = [];
+  for (const key of ["principalRepaid", "interestPaid", "outstanding"] as const) {
+    const stored = roundMoney(loan.totals?.[key] ?? 0);
+    if (Math.abs(stored - totals[key]) > 0.005) diffs.push({ field: `totals.${key}`, stored, expected: totals[key] });
+  }
+  if (totals.outstanding < -0.005) {
+    diffs.push({ field: "totals.outstanding.belowZero", stored: roundMoney(loan.totals?.outstanding ?? 0), expected: 0 });
+  }
+  const byId = new Map(events.map((e) => [e.id, e]));
+  for (const id of invalidEventIds) {
+    const e = byId.get(id)!;
+    diffs.push({
+      field: `events.${id}`,
+      stored: roundMoney(e.amount),
+      expected: roundMoney((e.principalPart ?? 0) + (e.interestPart ?? 0)),
+    });
+  }
+  return diffs;
+}
+
+export type GroupLoanPeriodComparison = {
+  period: string;
+  installment: number;
+  projectedPayment: number;
+  projectedPrincipal: number;
+  projectedInterest: number;
+  /** Net of reversals; 0 when nothing was recorded. Never inferred from the schedule. */
+  actualPaid: number;
+  actualPrincipal: number;
+  actualInterest: number;
+  /** actualPaid − projectedPayment (negative = less than projected). */
+  variance: number;
+};
+
+export type GroupLoanActualOutsideSchedule = {
+  period: string;
+  actualPaid: number;
+  actualPrincipal: number;
+  actualInterest: number;
+};
+
+/**
+ * The frozen projection beside what was actually repaid, month by month.
+ * Partial and multiple repayments in a month are summed. Repayments in a
+ * month with no projected installment are listed separately.
+ */
+export function compareScheduleToActual(
+  loan: Pick<GroupLoan, "id" | "schedule">,
+  events: readonly GroupLoanEventLike[]
+): { rows: GroupLoanPeriodComparison[]; outsideSchedule: GroupLoanActualOutsideSchedule[] } {
+  const { movements } = loanMovements(events, loan.id);
+  const actual = new Map<string, { principal: number; interest: number }>();
+  for (const m of movements) {
+    const cur = actual.get(m.period) ?? { principal: 0, interest: 0 };
+    actual.set(m.period, { principal: cur.principal + m.sign * m.principal, interest: cur.interest + m.sign * m.interest });
+  }
+  const rows = loan.schedule.map((row) => {
+    const a = actual.get(row.period) ?? { principal: 0, interest: 0 };
+    actual.delete(row.period);
+    const paid = a.principal + a.interest;
+    return {
+      period: row.period,
+      installment: row.installment,
+      projectedPayment: row.payment,
+      projectedPrincipal: row.principal,
+      projectedInterest: row.interest,
+      actualPaid: fromPaise(paid),
+      actualPrincipal: fromPaise(a.principal),
+      actualInterest: fromPaise(a.interest),
+      variance: fromPaise(paid - toPaise(row.payment)),
+    };
+  });
+  const outsideSchedule = [...actual.entries()]
+    .filter(([, a]) => a.principal !== 0 || a.interest !== 0)
+    .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))
+    .map(([period, a]) => ({
+      period,
+      actualPaid: fromPaise(a.principal + a.interest),
+      actualPrincipal: fromPaise(a.principal),
+      actualInterest: fromPaise(a.interest),
+    }));
+  return { rows, outsideSchedule };
+}
