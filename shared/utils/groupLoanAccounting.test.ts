@@ -121,7 +121,7 @@ const pay = (s: S, id: string, memberId: string, amount: number, period = "2026-
   );
 
 const disburse = (s: S, id: string, amount: number, over = {}) =>
-  buildLoanDisbursement(ctx(id), s.fund, s.loans.L1, { amount, date: "2026-01-02", accountId: "hdfc", reference: "SBI/123", ...over });
+  buildLoanDisbursement(ctx(id), s.fund, s.loans.L1, { amount, date: "2026-01-02", reference: "SBI/123", ...over });
 
 const repay = (s: S, id: string, amount: number, principalPart: number, interestPart: number, over = {}) =>
   buildLoanRepayment(ctx(id), s.fund, s.loans.L1, { amount, principalPart, interestPart, date: "2026-01-25", accountId: "hdfc", ...over });
@@ -138,22 +138,23 @@ function reconciled(s: S, loanId = "L1") {
 
 // ---------------------------------------------------------------------------
 
-describe("loan event kinds await the Phase 3 rules", () => {
+describe("loan event kinds are deployed (Phase 3A)", () => {
   const rules = readFileSync("firestore.rules", "utf8");
   const section = rules.slice(rules.indexOf("SPENDLY-684 Group Funds (epic SPENDLY-678)"), rules.indexOf("function investmentWellFormed("));
 
-  it("are kept out of the deployed kind list, and the deployed rules don't accept them yet", () => {
+  it("are part of the deployed kind list, and the deployed rules accept them", () => {
     for (const kind of GROUP_FUND_LOAN_EVENT_KINDS) {
-      expect(GROUP_FUND_EVENT_KINDS as readonly string[]).not.toContain(kind);
-      // When Phase 3 adds them to firestore.rules, move them into GROUP_FUND_EVENT_KINDS.
-      expect(section).not.toContain(`'${kind}'`);
+      expect(GROUP_FUND_EVENT_KINDS as readonly string[]).toContain(kind);
+      expect(section).toContain(`'${kind}'`);
     }
+    // Phase 3A.2: disbursement writes no accountEntries row, so its source is
+    // no longer part of the deployed allowlist (docs/GROUP_LOAN_PHASE_3A_2.md).
     expect(section).not.toContain("'group_fund_loan_disbursement'");
   });
 });
 
 describe("buildLoanDisbursement", () => {
-  it("credits the account and raises held in the proceeds purpose — never a contribution", () => {
+  it("raises held in the proceeds purpose as a loan-tracking fact — never a personal account credit", () => {
     const s = withLoan();
     const p = plan(disburse(s, "d1", 120_000));
     expect(p.events).toHaveLength(1);
@@ -163,22 +164,22 @@ describe("buildLoanDisbursement", () => {
       purposeId: "L1-prc",
       loanId: "L1",
       amount: 120_000,
-      accountId: "hdfc",
       reference: "SBI/123",
-      accountEntryIds: ["gf_d1"],
     });
     expect(p.events[0]).not.toHaveProperty("memberId");
-    expect(p.accountEntries).toEqual([
-      expect.objectContaining({ id: "gf_d1", direction: "credit", source: "group_fund_loan_disbursement", amount: 120_000 }),
-    ]);
-    expect(p.balanceLegs).toEqual([{ accountId: "hdfc", amountDelta: 120_000, date: "2026-01-02" }]);
+    // Phase 3A.2: never a real account leg, and never classified as income —
+    // the bank's money may never have reached a tracked personal account.
+    expect(p.events[0]).not.toHaveProperty("accountId");
+    expect(p.events[0]).not.toHaveProperty("accountEntryIds");
+    expect(p.accountEntries).toEqual([]);
+    expect(p.balanceLegs).toEqual([]);
     expect(p.increments).toEqual({
       "totals.loanDisbursed": 120_000,
       "byPurpose.L1-prc.loanDisbursed": 120_000,
       "totals.held": 120_000,
       "byPurpose.L1-prc.held": 120_000,
-      "heldByAccount.hdfc": 120_000,
     });
+    expect(p.increments).not.toHaveProperty("heldByAccount.hdfc");
     expect(p.increments).not.toHaveProperty("totals.contributions");
     expect(p.loan).toEqual({
       loanId: "L1",
@@ -188,8 +189,11 @@ describe("buildLoanDisbursement", () => {
       version: { kind: "expect", next: 2 },
     });
     const after = apply(s, p);
-    expect(after.balances.hdfc).toBe(170_000);
+    // No personal account balance moves — the organiser's hdfc balance (50,000
+    // at the start of withLoan()) is exactly unchanged by a disbursement.
+    expect(after.balances.hdfc).toBe(50_000);
     expect(after.fund.totals.held).toBe(120_000);
+    expect(after.fund.heldByAccount).toEqual({});
     reconciled(after);
   });
 
@@ -200,11 +204,10 @@ describe("buildLoanDisbursement", () => {
     reconciled(s);
   });
 
-  it("refuses a second disbursement, more than the principal, and a missing account", () => {
+  it("refuses a second disbursement and more than the principal", () => {
     const s = step(withLoan(), disburse(withLoan(), "d1", 100_000));
     expect(issuesOf(disburse(s, "d2", 20_000))).toEqual(["loan_already_disbursed"]);
     expect(issuesOf(disburse(withLoan(), "d1", 120_000.01))).toEqual(["exceeds_principal"]);
-    expect(issuesOf(disburse(withLoan(), "d1", 1000, { accountId: "" }))).toEqual(["account_required"]);
     expect(issuesOf(disburse(withLoan(), "d1", 0))).toEqual(["amount_not_positive"]);
   });
 
@@ -218,7 +221,8 @@ describe("buildLoanDisbursement", () => {
   it("can be undone exactly (and then recorded correctly), but not after the proceeds were handed out", () => {
     let s = step(withLoan(), disburse(withLoan(), "d1", 100_000));
     const u = plan(undo(s, "d1"));
-    expect(u.accountEntries).toEqual([expect.objectContaining({ direction: "debit", amount: 100_000, reversalOf: "gf_d1" })]);
+    // Nothing to reverse on a real account — the original wrote no entry.
+    expect(u.accountEntries).toEqual([]);
     expect(u.loan!.increments).toEqual({ "totals.disbursedPrincipal": -100_000 });
     s = apply(s, u);
     expect(s.balances.hdfc).toBe(50_000);
@@ -252,18 +256,16 @@ describe("organiser advance", () => {
     expect(issuesOf(repay(collected(), "r1", 10_000, 8800, 1200))).toEqual(["exceeds_held"]);
   });
 
-  it("the organiser's ₹3,000 covers the shortfall: one real debit, no fabricated credit, held never negative", () => {
+  it("the organiser's ₹3,000 covers the shortfall: one event, one real debit, no fabricated credit, held never negative", () => {
     const s = collected();
     const p = plan(repay(s, "r1", 10_000, 8800, 1200, { advance: 3000 }));
-    expect(p.events.map((e) => [e.id, e.kind, e.amount])).toEqual([
-      ["r1__adv", "organiser_advance", 3000],
-      ["r1", "payout", 10_000],
-    ]);
-    expect(p.events[0]).toMatchObject({ loanId: "L1", purposeId: "L1-loan", accountId: "hdfc" });
-    expect(p.events[0]).not.toHaveProperty("accountEntryIds");
+    // Phase 3A.3: one payout event carries the advance — no companion event.
+    expect(p.events.map((e) => [e.id, e.kind, e.amount])).toEqual([["r1", "payout", 10_000]]);
+    expect(p.events[0]).toMatchObject({ loanId: "L1", purposeId: "L1-loan", accountId: "hdfc", advanceAmount: 3000 });
     expect(p.accountEntries).toEqual([expect.objectContaining({ id: "gf_r1", direction: "debit", amount: 10_000 })]);
     expect(p.balanceLegs).toEqual([{ accountId: "hdfc", amountDelta: -10_000, date: "2026-01-25" }]);
-    expect(p.events[1].heldDraw).toEqual({ hdfc: 10_000 });
+    // The draw is computed as if the organiser's ₹3,000 had already topped up hdfc.
+    expect(p.events[0].heldDraw).toEqual({ hdfc: 10_000 });
     expect(p.increments).toMatchObject({ "totals.advances": 3000, "totals.payouts": 10_000, "totals.held": -7000 });
     expect(p.loan!.increments).toEqual({
       "totals.principalRepaid": 8800,
@@ -308,18 +310,22 @@ describe("organiser advance", () => {
     reconciled(s);
   });
 
-  it("reversals: a paid-back advance can't be undone first; undoing in order reconciles", () => {
+  it("reversing a repayment also reverses its advance — refused once any of it is paid back, otherwise one undo clears all three totals", () => {
+    // Nothing repaid yet: the one reversal undoes principal, interest and advance together.
     let s = step(collected(), repay(collected(), "r1", 10_000, 8800, 1200, { advance: 3000 }));
-    // The advance was spent on the repayment: undoing it alone would leave held below zero.
-    expect(issuesOf(undo(s, "r1__adv"))).toEqual(["exceeds_held"]);
+    s = step(s, undo(s, "r1"));
+    expect(s.loans.L1.totals).toMatchObject({ advanced: 0, principalRepaid: 0, interestPaid: 0, outstanding: 120_000 });
+    reconciled(s);
+
+    // Once the group has paid any of the advance back, the repayment (and its advance) can't be undone first.
+    s = step(collected(), repay(collected(), "r2", 10_000, 8800, 1200, { advance: 3000 }));
     s = pay(pay(s, "c3", "m1", 1500, "2026-02"), "c4", "m2", 1500, "2026-02");
     s = step(s, buildAdvanceReimbursement(ctx("back"), s.fund, s.loans.L1, { amount: 3000, date: "2026-02-10", accountId: "hdfc" }));
-    expect(issuesOf(undo(s, "r1__adv"))).toEqual(["advance_already_repaid"]);
-    // Undo the pay-back, then the repayment, then the advance.
+    expect(issuesOf(undo(s, "r2"))).toEqual(["advance_already_repaid"]);
+    // Undo the pay-back first; the repayment (with its advance) then undoes cleanly.
     s = step(s, undo(s, "back"));
     expect(s.loans.L1.totals.advanceRepaid).toBe(0);
-    s = step(s, undo(s, "r1"));
-    s = step(s, undo(s, "r1__adv"));
+    s = step(s, undo(s, "r2"));
     expect(s.loans.L1.totals).toMatchObject({ advanced: 0, principalRepaid: 0, interestPaid: 0, outstanding: 120_000 });
     reconciled(s);
   });

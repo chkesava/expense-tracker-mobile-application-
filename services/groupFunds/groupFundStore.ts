@@ -18,6 +18,7 @@ import type { WriteOutcome } from "@/lib/firestoreWrite";
 import { fetchAccountTypes } from "@/services/ledger/fetchAccountTypes";
 import { journalBalanceOps } from "@/services/ledger/journalBalanceOps";
 import type { GroupFund, GroupFundEvent } from "@/shared/types/groupFund";
+import type { GroupLoan } from "@/shared/types/groupFundLoan";
 import type { GroupFundIssue } from "@/shared/utils/groupFundModel";
 import { groupFundWritePlanToOps, type GroupFundWriteResult } from "@/shared/utils/groupFundWrites";
 
@@ -80,6 +81,32 @@ export async function loadGroupFund(uid: string, fundId: string): Promise<GroupF
   }
   if (!snap.exists()) return null;
   return { ...(snap.data() as Omit<GroupFund, "id">), id: snap.id };
+}
+
+/**
+ * Group Loan Phase 3A: a fresh id for a loan that has not been saved yet.
+ * Mint it once per "set up a loan" submit and reuse it on retry, the same way
+ * `newGroupFundId` works for a fund.
+ */
+export function newGroupFundLoanId(uid: string): string {
+  return doc(collection(db(), "users", uid, "groupFundLoans")).id;
+}
+
+/**
+ * Group Loan Phase 3A: one loan as Firestore has it (cache first, then
+ * server). Writers build from this, never from a read-model copy
+ * (READ_MODEL_RULES R4.3a) — there is no copy for loans yet.
+ */
+export async function loadGroupFundLoan(uid: string, loanId: string): Promise<GroupLoan | null> {
+  const ref = doc(db(), "users", uid, "groupFundLoans", loanId);
+  let snap;
+  try {
+    snap = await getDocFromCache(ref);
+  } catch {
+    snap = await getDoc(ref);
+  }
+  if (!snap.exists()) return null;
+  return { ...(snap.data() as Omit<GroupLoan, "id">), id: snap.id };
 }
 
 /**

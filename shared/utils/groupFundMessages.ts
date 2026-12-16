@@ -111,7 +111,6 @@ export const GROUP_FUND_EVENT_LABELS: Record<GroupFundEventKind, string> = {
   account_move: "Moved between accounts",
   reversal: "Correction",
   loan_disbursement: "Loan received",
-  organiser_advance: "Organiser advance",
   advance_repayment: "Advance paid back",
 };
 
@@ -166,8 +165,6 @@ export function describeGroupFundEvent(
     // Group Loan Phase 2.1.
     case "loan_disbursement":
       return { title: "Loan received", detail: [purpose, account && `into ${account}`, event.reference].filter(Boolean).join(" · "), heldDelta };
-    case "organiser_advance":
-      return { title: "Organiser advance", detail: [purpose, account && `from ${account}`, "your own money"].filter(Boolean).join(" · "), heldDelta };
     case "advance_repayment":
       return { title: "Advance paid back", detail: [purpose, account && `in ${account}`].filter(Boolean).join(" · "), heldDelta };
   }

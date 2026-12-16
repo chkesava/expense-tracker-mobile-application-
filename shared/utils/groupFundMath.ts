@@ -29,7 +29,7 @@ export type GroupFundEffect = {
   accountDeltas: Record<string, number>;
 };
 
-type EffectInput = Pick<GroupFundEvent, "kind" | "amount" | "accountId" | "toAccountId" | "reversedKind" | "heldDraw">;
+type EffectInput = Pick<GroupFundEvent, "kind" | "amount" | "accountId" | "toAccountId" | "reversedKind" | "heldDraw" | "advanceAmount">;
 
 /**
  * SPENDLY-752 — which accounts a payout takes the fund's held money from.
@@ -88,7 +88,8 @@ function baseEffect(
   amount: number,
   accountId: string | undefined,
   toAccountId: string | undefined,
-  heldDraw?: Record<string, number>
+  heldDraw?: Record<string, number>,
+  advanceAmount?: number
 ): GroupFundEffect {
   const accountDeltas: Record<string, number> = {};
   switch (kind) {
@@ -98,8 +99,19 @@ function baseEffect(
     case "contribution":
       if (accountId) accountDeltas[accountId] = amount;
       return { buckets: { contributions: amount }, heldDelta: amount, accountDeltas };
-    case "payout":
-      return { buckets: { payouts: amount }, heldDelta: -amount, accountDeltas: payoutDeltas(accountId, amount, heldDraw) };
+    case "payout": {
+      const deltas = payoutDeltas(accountId, amount, heldDraw);
+      // Phase 3A.3: an organiser advance is folded into the repayment payout
+      // itself (no separate `organiser_advance` event). The organiser's own
+      // money in `accountId` becomes the group's first (no balance change),
+      // then the payout draws against that same account — so only the net,
+      // member-funded part actually leaves the fund's held money.
+      if (advanceAmount) {
+        if (accountId) deltas[accountId] = (deltas[accountId] ?? 0) + advanceAmount;
+        return { buckets: { payouts: amount, advances: advanceAmount }, heldDelta: -(amount - advanceAmount), accountDeltas: deltas };
+      }
+      return { buckets: { payouts: amount }, heldDelta: -amount, accountDeltas: deltas };
+    }
     case "transfer_out":
       return { buckets: { transfersOut: amount }, heldDelta: -amount, accountDeltas };
     case "transfer_in":
@@ -113,10 +125,6 @@ function baseEffect(
       // The bank's money lands in the account for the group: held rises with the balance.
       if (accountId) accountDeltas[accountId] = amount;
       return { buckets: { loanDisbursed: amount }, heldDelta: amount, accountDeltas };
-    case "organiser_advance":
-      // The organiser's own money in `accountId` becomes the group's (no balance change).
-      if (accountId) accountDeltas[accountId] = amount;
-      return { buckets: { advances: amount }, heldDelta: amount, accountDeltas };
     case "advance_repayment":
       // Group money in `accountId` becomes the organiser's again (no balance change).
       if (accountId) accountDeltas[accountId] = -amount;
@@ -142,9 +150,9 @@ function negate(effect: GroupFundEffect): GroupFundEffect {
 export function groupFundEventEffect(event: EffectInput): GroupFundEffect {
   if (event.kind === "reversal") {
     if (!event.reversedKind) return { buckets: {}, heldDelta: 0, accountDeltas: {} };
-    return negate(baseEffect(event.reversedKind, event.amount, event.accountId, event.toAccountId, event.heldDraw));
+    return negate(baseEffect(event.reversedKind, event.amount, event.accountId, event.toAccountId, event.heldDraw, event.advanceAmount));
   }
-  return baseEffect(event.kind, event.amount, event.accountId, event.toAccountId, event.heldDraw);
+  return baseEffect(event.kind, event.amount, event.accountId, event.toAccountId, event.heldDraw, event.advanceAmount);
 }
 
 function applyToTotals(totals: GroupFundTotals, effect: GroupFundEffect): GroupFundTotals {

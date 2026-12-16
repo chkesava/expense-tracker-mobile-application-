@@ -201,7 +201,6 @@ const GROUP_FUND_ENTRY_SOURCES: readonly string[] = [
   "group_fund_payout",
   "group_fund_move",
   "group_fund_reversal",
-  "group_fund_loan_disbursement",
 ] satisfies AccountEntrySource[];
 
 /** True for an `accountEntries` row posted by Group Funds (money held for others). */

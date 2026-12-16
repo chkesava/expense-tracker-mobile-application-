@@ -207,6 +207,12 @@ export interface GroupLoanRepaymentFields {
   loanId?: string;
   principalPart?: number;
   interestPart?: number;
+  /**
+   * Phase 3A.3: how much of `amount` the organiser paid from their own money,
+   * folded into the repayment event itself (no separate `organiser_advance`
+   * event). Missing or 0 = no advance on this repayment.
+   */
+  advanceAmount?: number;
 }
 
 /** The parts of a Group Fund event the loan maths reads. */

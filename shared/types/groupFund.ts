@@ -47,24 +47,26 @@ export const GROUP_FUND_EVENT_KINDS = [
   "account_move",
   /** Undoes one earlier event, including its account legs. */
   "reversal",
-] as const;
-/**
- * Group Loan Phase 2.1 — loan event kinds that firestore.rules does NOT accept
- * yet (Phase 3). Kept out of `GROUP_FUND_EVENT_KINDS`, which mirrors the
- * deployed rules (contract-tested), until the rules change lands; then they
- * move into that list. Persisted ids — append only, never rename.
- */
-export const GROUP_FUND_LOAN_EVENT_KINDS = [
-  /** The bank's actual loan amount, received into the loan's proceeds purpose. Credits the account. */
+  /**
+   * Group Loan Phase 3A: the bank's actual loan amount, received into the
+   * loan's proceeds purpose. Credits the account. Accepted by firestore.rules
+   * from Phase 3A on (docs/GROUP_LOAN_PHASE_3A.md).
+   */
   "loan_disbursement",
-  /** The organiser's own money put toward a bank repayment the dues didn't cover. No account leg. */
-  "organiser_advance",
   /** The group paying an organiser advance back from held money. No account leg. */
   "advance_repayment",
 ] as const;
-export type GroupFundLoanEventKind = (typeof GROUP_FUND_LOAN_EVENT_KINDS)[number];
+export type GroupFundEventKind = (typeof GROUP_FUND_EVENT_KINDS)[number];
 
-export type GroupFundEventKind = (typeof GROUP_FUND_EVENT_KINDS)[number] | GroupFundLoanEventKind;
+/**
+ * @deprecated Kept for reference only. These two kinds are now part of
+ * `GROUP_FUND_EVENT_KINDS` (Phase 3A). Phase 3A.3 removed the third,
+ * `organiser_advance`: an advance is now the `advanceAmount` field on the
+ * repayment `payout` event itself (docs/GROUP_LOAN_PHASE_3A_3.md), never a
+ * separate event — this alias is no longer a separate "pending" list.
+ */
+export const GROUP_FUND_LOAN_EVENT_KINDS = ["loan_disbursement", "advance_repayment"] as const;
+export type GroupFundLoanEventKind = (typeof GROUP_FUND_LOAN_EVENT_KINDS)[number];
 
 /**
  * Group Loan Phase 2.1 — what a loan's purpose is for. Persisted ids.
@@ -222,6 +224,33 @@ export interface GroupFundEvent {
   loanId?: string;
   principalPart?: number;
   interestPart?: number;
+  /**
+   * Group Loan Phase 2.1/3A: on the NEW payout of a closed-loan repayment
+   * correction (`buildLoanRepaymentCorrection`), the id of the repayment
+   * event it replaces. Firestore rules use this to find the correction's
+   * companion reversal (`rev_<correctionOf>`) in the same batch, the same way
+   * a transfer pair is found through `transferPairId`.
+   */
+  correctionOf?: string;
+  /**
+   * Group Loan Phase 3A: on that same NEW payout, a copy of the split it
+   * replaces (the original repayment's `principalPart`/`interestPart`).
+   * Firestore rules check this copy against the companion reversal's own
+   * split (which independently must match the original exactly) so the
+   * loan's net principal/interest delta can be read straight off this one
+   * event — no second document read needed just to net the correction out.
+   */
+  correctedPrincipalPart?: number;
+  correctedInterestPart?: number;
+  /**
+   * Phase 3A.3: on a bank-repayment `payout` (or its reversal, a copy), how
+   * much of `amount` the organiser covered from their own money because the
+   * members' dues didn't cover it. Replaces the Phase 2.1 `organiser_advance`
+   * event: the same repayment batch no longer needs a companion event, so
+   * Firestore validates it in one pass instead of two. Missing or 0 = no
+   * advance. Never more than `amount`.
+   */
+  advanceAmount?: number;
   actorUid: string;
   createdAtMs: number;
   createdAt?: unknown;

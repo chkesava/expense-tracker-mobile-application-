@@ -145,7 +145,7 @@ describe("three distinct principals", () => {
 
   it("recording the disbursement is a separate event and never changes the interest-bearing principal", () => {
     let s = created();
-    const p = plan(buildLoanDisbursement(ctx("d1"), s.fund, s.loans.L1, { amount: 100_000, date: "2026-01-02", accountId: "hdfc" }));
+    const p = plan(buildLoanDisbursement(ctx("d1"), s.fund, s.loans.L1, { amount: 100_000, date: "2026-01-02" }));
     expect(p.events[0]).toMatchObject({ kind: "loan_disbursement", amount: 100_000 });
     expect(p.loan!.fields).toEqual({ lastEventId: "d1" });
     expect(p.loan!.increments).toEqual({ "totals.disbursedPrincipal": 100_000 });
@@ -161,7 +161,7 @@ describe("three distinct principals", () => {
   it("a disbursement is bounded by the sanctioned principal, not the interest-bearing one", () => {
     const s = created();
     const disburse = (amount: number) =>
-      buildLoanDisbursement(ctx("d"), s.fund, s.loans.L1, { amount, date: "2026-01-02", accountId: "hdfc" });
+      buildLoanDisbursement(ctx("d"), s.fund, s.loans.L1, { amount, date: "2026-01-02" });
     expect(issuesOf(disburse(120_000))).toEqual([]);
     expect(issuesOf(disburse(120_000.01))).toEqual(["exceeds_principal"]);
     // Any amount up to the sanctioned principal is accepted; the interest-bearing principal stays as chosen.

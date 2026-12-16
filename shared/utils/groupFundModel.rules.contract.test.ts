@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { GROUP_FUND_EVENT_KINDS, GROUP_FUND_LIMITS, GROUP_FUND_STATUSES } from "../types/groupFund";
+import type { GroupLoan } from "../types/groupFundLoan";
 import { emptyGroupFundTotals } from "./groupFundModel";
 import {
   buildAccountMove,
@@ -9,6 +10,7 @@ import {
   buildContribution,
   buildCreateGroupFund,
   buildEditGroupFund,
+  buildLoanDisbursement,
   buildOpening,
   buildPastPayout,
   buildPayout,
@@ -44,12 +46,39 @@ const fund = {
   purposes: [
     { id: "a", name: "Appu", cadence: "monthly" as const, expectedPerMember: 6000, target: 60000 },
     { id: "b", name: "Podupu", cadence: "adhoc" as const },
+    // Group Loan Phase 3A: a proceeds purpose, so buildLoanDisbursement has somewhere to credit.
+    { id: "prc", name: "SBI loan proceeds", cadence: "adhoc" as const, loanId: "L1", loanRole: "proceeds" as const },
   ],
   members: [{ id: "m", name: "Ravi" }],
   totals: { ...emptyGroupFundTotals(), contributions: 1000, held: 1000 },
   byPurpose: { a: { ...emptyGroupFundTotals(), contributions: 1000, held: 1000 } },
   heldByAccount: { acc: 1000 },
+  activeLoanId: "L1",
   version: 3,
+};
+
+/** Group Loan Phase 3A: a minimal active loan, just enough for buildLoanDisbursement. */
+const loan: GroupLoan = {
+  id: "L1",
+  fundId: "f",
+  name: "SBI loan",
+  schemaVersion: 1,
+  purposeId: "a",
+  proceedsPurposeId: "prc",
+  status: "active",
+  mode: "total",
+  sanctionedPrincipal: 100,
+  interestBearingPrincipal: 100,
+  annualRatePct: 12,
+  tenureMonths: 12,
+  firstPeriod: "2026-11",
+  method: "reducing_monthly",
+  calcVersion: 1,
+  installment: 10,
+  schedule: [],
+  allocations: [{ effectivePeriod: "2026-11", memberIds: ["m"], approvedAtMs: 1, approvedBy: "u" }],
+  totals: { principalRepaid: 0, interestPaid: 0, outstanding: 100 },
+  version: 1,
 };
 
 function allOps() {
@@ -97,6 +126,8 @@ function allOps() {
       knownEvents: payout.plan.events,
       date: "2026-11-06",
     }),
+    // Group Loan Phase 3A: the disbursement entry source.
+    buildLoanDisbursement(ctx("d"), fund, loan, { amount: 10, date: "2026-11-05", reference: "r" }),
   ];
   return results.flatMap((r) => {
     if (!r.ok) throw new Error(r.issues.join(","));

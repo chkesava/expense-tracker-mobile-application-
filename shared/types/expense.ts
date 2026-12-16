@@ -261,8 +261,6 @@ export type AccountEntrySource =
   | "group_fund_payout"
   | "group_fund_move"
   | "group_fund_reversal"
-  /** Group Loan Phase 2.1: the bank's loan money received for a group. Held for others, never income. */
-  | "group_fund_loan_disbursement"
   /**
    * SPENDLY-801: a server-posted daily interest credit on a savings account.
    * Append-only; only the Admin SDK job may write it, never the client.

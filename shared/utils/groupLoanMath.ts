@@ -524,17 +524,26 @@ export function applyGroupLoanRepayment(
 }
 
 /** One signed repayment movement, in paise. */
-type Movement = { eventId: string; period: string; sign: 1 | -1; principal: number; interest: number };
+type Movement = { eventId: string; period: string; sign: 1 | -1; principal: number; interest: number; advance: number };
 
 function periodOf(event: Pick<GroupLoanEventLike, "period" | "date">): string {
   return event.period ?? event.date.slice(0, 7);
 }
 
-function validParts(event: GroupLoanEventLike): { principal: number; interest: number } | null {
+/**
+ * Phase 3A.3: `advanceAmount` (missing/0 = no organiser advance on this
+ * repayment) is folded into the same payout event, so it is validated and
+ * carried alongside the principal/interest split rather than as a separate
+ * event's own row.
+ */
+function validParts(event: GroupLoanEventLike): { principal: number; interest: number; advance: number } | null {
   if (!isNonNegativeMoney(event.principalPart) || !isNonNegativeMoney(event.interestPart)) return null;
   const principal = toPaise(event.principalPart);
   const interest = toPaise(event.interestPart);
-  return principal + interest === toPaise(event.amount) ? { principal, interest } : null;
+  if (principal + interest !== toPaise(event.amount)) return null;
+  const advanceRaw = event.advanceAmount;
+  if (advanceRaw !== undefined && (!isNonNegativeMoney(advanceRaw) || toPaise(advanceRaw) > toPaise(event.amount))) return null;
+  return { principal, interest, advance: advanceRaw !== undefined ? toPaise(advanceRaw) : 0 };
 }
 
 /**
@@ -567,7 +576,7 @@ function loanMovements(events: readonly GroupLoanEventLike[], loanId: string) {
         continue;
       }
       const own = event.loanId === loanId ? validParts(event) : null;
-      if (own && (own.principal !== original.principal || own.interest !== original.interest)) {
+      if (own && (own.principal !== original.principal || own.interest !== original.interest || own.advance !== original.advance)) {
         invalidEventIds.push(event.id);
         continue;
       }
@@ -584,7 +593,12 @@ export type GroupLoanRebuild = {
   invalidEventIds: string[];
 };
 
-/** The totals a loan should store, from the fund's event history in order. */
+/**
+ * The totals a loan should store, from the fund's event history in order.
+ * Phase 3A.3: `advanced` is rebuilt here too, from repayments' own
+ * `advanceAmount` (net of reversals) — no longer from a separate
+ * `organiser_advance` event kind (see `rebuildGroupLoanFundingTotals`).
+ */
 export function rebuildGroupLoanTotals(
   events: readonly GroupLoanEventLike[],
   loan: Pick<GroupLoan, "id" | "interestBearingPrincipal">
@@ -592,15 +606,21 @@ export function rebuildGroupLoanTotals(
   const { movements, invalidEventIds } = loanMovements(events, loan.id);
   let principal = 0;
   let interest = 0;
+  let advanced = 0;
   for (const m of movements) {
     principal += m.sign * m.principal;
     interest += m.sign * m.interest;
+    advanced += m.sign * m.advance;
   }
   return {
     totals: {
       principalRepaid: fromPaise(principal),
       interestPaid: fromPaise(interest),
       outstanding: fromPaise(toPaise(loan.interestBearingPrincipal) - principal),
+      // Optional, missing (= 0) when nothing in the history ever carried an
+      // advance — matches emptyGroupLoanTotals() and every other optional
+      // bucket in this codebase (loanDisbursed, advances, ...).
+      ...(advanced !== 0 ? { advanced: fromPaise(advanced) } : {}),
     },
     invalidEventIds,
   };
@@ -609,32 +629,32 @@ export function rebuildGroupLoanTotals(
 export type GroupLoanFundingTotals = {
   /** The bank's actual disbursement, net of reversals. */
   disbursedPrincipal: number;
-  /** Organiser advances, net of reversals. */
-  advanced: number;
   /** Advances paid back to the organiser, net of reversals. */
   advanceRepaid: number;
 };
 
 const FUNDING_KEYS = {
   loan_disbursement: "disbursedPrincipal",
-  organiser_advance: "advanced",
   advance_repayment: "advanceRepaid",
 } as const;
 type FundingKind = keyof typeof FUNDING_KEYS;
 const isFundingKind = (kind: unknown): kind is FundingKind => typeof kind === "string" && kind in FUNDING_KEYS;
 
 /**
- * Phase 2.1: the loan's disbursement and organiser-advance totals from the
+ * Phase 2.1: the loan's disbursement and advance-repaid totals from the
  * history. Each event of these kinds with this `loanId` counts once; a
  * reversal takes back exactly its original's amount. Malformed rows (a
  * reversal of an unknown event, a second undo, an amount that differs from
  * the original) are listed, never guessed.
+ *
+ * Phase 3A.3: `advanced` moved to `rebuildGroupLoanTotals` — it is now a
+ * field on the repayment `payout` event itself, not a separate event kind.
  */
 export function rebuildGroupLoanFundingTotals(
   events: readonly GroupLoanEventLike[],
   loan: Pick<GroupLoan, "id">
 ): { totals: GroupLoanFundingTotals; invalidEventIds: string[] } {
-  const sums: Record<keyof GroupLoanFundingTotals, number> = { disbursedPrincipal: 0, advanced: 0, advanceRepaid: 0 };
+  const sums: Record<keyof GroupLoanFundingTotals, number> = { disbursedPrincipal: 0, advanceRepaid: 0 };
   const originals = new Map<string, { key: keyof GroupLoanFundingTotals; paise: number }>();
   const reversed = new Set<string>();
   const invalidEventIds: string[] = [];
@@ -662,7 +682,6 @@ export function rebuildGroupLoanFundingTotals(
   return {
     totals: {
       disbursedPrincipal: fromPaise(sums.disbursedPrincipal),
-      advanced: fromPaise(sums.advanced),
       advanceRepaid: fromPaise(sums.advanceRepaid),
     },
     invalidEventIds,
@@ -683,20 +702,22 @@ export function reconcileGroupLoan(
 ): GroupFundDifference[] {
   const { totals, invalidEventIds } = rebuildGroupLoanTotals(events, loan);
   const diffs: GroupFundDifference[] = [];
-  for (const key of ["principalRepaid", "interestPaid", "outstanding"] as const) {
+  for (const key of ["principalRepaid", "interestPaid", "outstanding", "advanced"] as const) {
     const stored = roundMoney(loan.totals?.[key] ?? 0);
-    if (Math.abs(stored - totals[key]) > 0.005) diffs.push({ field: `totals.${key}`, stored, expected: totals[key] });
+    const expected = roundMoney(totals[key] ?? 0);
+    if (Math.abs(stored - expected) > 0.005) diffs.push({ field: `totals.${key}`, stored, expected });
   }
   if (totals.outstanding < -0.005) {
     diffs.push({ field: "totals.outstanding.belowZero", stored: roundMoney(loan.totals?.outstanding ?? 0), expected: 0 });
   }
   const funding = rebuildGroupLoanFundingTotals(events, loan);
-  for (const key of ["disbursedPrincipal", "advanced", "advanceRepaid"] as const) {
+  for (const key of ["disbursedPrincipal", "advanceRepaid"] as const) {
     const stored = roundMoney(loan.totals?.[key] ?? 0);
     if (Math.abs(stored - funding.totals[key]) > 0.005) diffs.push({ field: `totals.${key}`, stored, expected: funding.totals[key] });
   }
-  if (funding.totals.advanceRepaid - funding.totals.advanced > 0.005) {
-    diffs.push({ field: "totals.advanceRepaid.exceedsAdvanced", stored: funding.totals.advanceRepaid, expected: funding.totals.advanced });
+  const advanced = roundMoney(totals.advanced ?? 0);
+  if (funding.totals.advanceRepaid - advanced > 0.005) {
+    diffs.push({ field: "totals.advanceRepaid.exceedsAdvanced", stored: funding.totals.advanceRepaid, expected: advanced });
   }
   const byId = new Map(events.map((e) => [e.id, e]));
   for (const id of [...invalidEventIds, ...funding.invalidEventIds]) {
