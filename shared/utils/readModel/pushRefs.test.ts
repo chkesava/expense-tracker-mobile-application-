@@ -11,7 +11,7 @@ describe("push refs (SPENDLY-583)", () => {
       "epfContributionEvents", "epfContributions", "epfEstablishments", "epfInterestEntries",
       "epfProfile", "epfReconciliations", "epfTransferEvents", "epfTransfers", "epfWageHistory",
       "expenses", "feeReviews", "feeSignalDismissals", "financialGoals", "financialSummaries", "goalEvents",
-      "goalFundingPlans", "groupFundEvents", "groupFunds", "holdings", "incomes", "investmentCashTransactions", "investments",
+      "goalFundingPlans", "groupFundEvents", "groupFundLoans", "groupFunds", "holdings", "incomes", "investmentCashTransactions", "investments",
       "investments/interestCredits",
       "ledgerEvents", "merchantOverrides", "netWorthHistory", "notifications", "portfolioSettings",
       "portfolioTransactions", "receivableLends", "receivableRepayments", "receivables", "recurringDismissals", "recurringSuggestions",

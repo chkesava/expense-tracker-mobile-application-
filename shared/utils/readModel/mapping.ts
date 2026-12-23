@@ -81,6 +81,7 @@ export const EXTRA_CHANGE_FIELDS: Readonly<Record<string, readonly ChangeField[]
   goalEvents: [ms("createdAtMs")],
   groupFunds: [ms("createdAtMs")],
   groupFundEvents: [ms("createdAtMs")],
+  groupFundLoans: [ms("createdAtMs")],
   taxProfiles: [ms("createdAtMs"), ms("updatedAtMs")],
   taxEntries: [ms("createdAtMs"), ms("updatedAtMs")],
   taxReviews: [ms("createdAtMs"), ms("updatedAtMs")],
@@ -945,6 +946,23 @@ export const READ_MODEL_TABLES: TableSpec[] = [
       f("date", "date", "date"),
       f("period", "period", "text"),
       f("reversal_of", "reversalOf", "text"),
+      f("created_at", "createdAtMs", "timestamp"),
+    ],
+  },
+  // Group Loan Phase 3B.3 (migration 20261223000000, epic SPENDLY-678). The
+  // loan's own stored totals (sanctioned/interest-bearing principal, the
+  // frozen schedule, every totals.* figure) stay in `doc` as an exact copy
+  // (R4.1); SQL never computes a loan balance or re-derives the schedule.
+  // Typed columns are only the ones a planned read would filter or sort on —
+  // which fund a loan belongs to, whether it's active, and its version —
+  // mirroring `group_funds`'s own narrow column set exactly.
+  {
+    table: "group_fund_loans",
+    collection: "groupFundLoans",
+    fields: [
+      f("fund_id", "fundId", "text"),
+      f("status", "status", "text"),
+      f("version", "version", "integer"),
       f("created_at", "createdAtMs", "timestamp"),
     ],
   },

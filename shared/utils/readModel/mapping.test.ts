@@ -345,6 +345,24 @@ describe("read-model mapping (SPENDLY-506)", () => {
     expect(bad.doc).toMatchObject({ amount: "lots" });
   });
 
+  it("SPENDLY-678 (Phase 3B.3): maps a group loan; its totals and schedule stay in doc as an exact copy", () => {
+    const loans = SPEC_BY_COLLECTION.get("groupFundLoans")!;
+    const totals = { sanctioned: 50_000, principalRepaid: 8800, interestPaid: 1200, advanced: 3000 };
+    const schedule = [{ period: "2026-01", principal: 8800, interest: 1200 }];
+    const row = mapDocument(loans, "u1", {
+      id: "L1",
+      updateTime: UPDATE_TIME,
+      data: { fundId: "f1", status: "active", version: 2, createdAtMs: 1_790_000_000_000, totals, schedule },
+    });
+    expect(row).toMatchObject({
+      source_path: "users/u1/groupFundLoans/L1", mapping_status: "mapped", fund_id: "f1", status: "active", version: 2,
+      created_at: new Date(1_790_000_000_000).toISOString(),
+    });
+    expect(row.doc).toMatchObject({ totals, schedule });
+    expect(row).not.toHaveProperty("totals");
+    expect(row).not.toHaveProperty("sanctioned");
+  });
+
   it("SPENDLY-709: maps a tax entry; amounts stay in doc, a soft delete is typed", () => {
     const entries = SPEC_BY_COLLECTION.get("taxEntries")!;
     const fields = { deductorName: "State Bank of India", tan: "MUMS98765C", section: "194A", form: "16A", amountPaid: 48250.4, tdsAmount: 4825.04 };
