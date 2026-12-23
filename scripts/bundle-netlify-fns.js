@@ -45,6 +45,11 @@ const FUNCTIONS = (module.exports.FUNCTIONS = [
   // Instant recompute after an FD interest-rate edit, instead of waiting for
   // the next fd-interest-daily run.
   "fd-interest-recompute",
+  // Group Loan Phase 3B.1: the trusted backend for the three operations
+  // Firestore rules can't accept within budget. Bundled, but refuses every
+  // request until GROUP_LOAN_ADVANCE_OPS_ENABLED=true is set on the site —
+  // see the function's own module comment.
+  "group-loan-advance-ops",
 ]);
 // scripts/netlifyFunctionsBundled.test.ts fails if a function in
 // netlify/functions/ is missing here: an unlisted function is never deployed.
