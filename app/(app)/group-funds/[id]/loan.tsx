@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Landmark } from "lucide-react-native";
 
@@ -10,35 +10,51 @@ import { FinancialAmount } from "@/components/dashboard/FinancialAmount";
 import { MetaLabel, Section } from "@/components/dashboard/primitives";
 import { GroupFundEventSheet, type GroupFundEventValues } from "@/components/groupFunds/GroupFundEventSheet";
 import { GroupFundLoanDuesSection } from "@/components/groupFunds/GroupFundLoanDuesSection";
+import { GroupLoanRepaymentSheet } from "@/components/groupFunds/GroupLoanRepaymentSheet";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { PageShell } from "@/components/layout/PageShell";
+import { Button } from "@/components/ui/Button";
 import { useAccountTypes } from "@/hooks/useAccountTypes";
 import { useAccounts } from "@/hooks/useAccounts";
 import { useDisplayCurrency } from "@/hooks/useDisplayCurrency";
 import { useGhostMoney } from "@/hooks/useGhostMoney";
 import { useGroupFundActions } from "@/hooks/useGroupFundActions";
+import { useGroupFundHistory } from "@/hooks/useGroupFundHistory";
 import { useGroupFundLoan } from "@/hooks/useGroupFundLoan";
 import { useGroupFunds } from "@/hooks/useGroupFunds";
+import { useGroupLoanAdvanceActions } from "@/hooks/useGroupLoanAdvanceActions";
+import { appDialog } from "@/lib/appDialog";
 import { logError } from "@/lib/errors";
 import { useAuth } from "@/providers/AuthProvider";
 import { useSettings } from "@/providers/SettingsProvider";
 import { loadGroupFund } from "@/services/groupFunds/groupFundStore";
-import type { GroupFund } from "@/shared/types/groupFund";
+import type { GroupFund, GroupFundEvent } from "@/shared/types/groupFund";
 import { formatDisplayDate, formatMonthLabel } from "@/shared/utils/dateDisplay";
+import { todayDateKey } from "@/shared/utils/dates";
 import { groupFundAccountOptions } from "@/shared/utils/groupFundDocs";
+import { reversedGroupFundEventIds } from "@/shared/utils/groupFundMath";
+import { canReverseGroupFundEvent, describeGroupFundEvent } from "@/shared/utils/groupFundMessages";
 import { useTheme } from "@/theme/ThemeProvider";
 
 /**
- * Group Loan Phase 4E/4F: one loan's overview, its complete frozen schedule,
- * who it's allocated to, and member-wise dues collected toward it. No
- * disbursement or bank-repayment form here (still out of scope). Every
- * figure is read straight off the loan document or composed from existing
- * pure utilities; nothing here recomputes a schedule or re-derives
- * `totals.outstanding`. The one write this screen offers —
- * `GroupFundEventSheet`'s "contribution" mode — is the same ordinary
- * contribution/outbox flow every other Group Fund purpose already uses,
- * scoped to the loan's own repayment purpose; it never touches the loan's
- * own document or its `totals`.
+ * Group Loan Phase 4E/4F/4G: one loan's overview, its complete frozen
+ * schedule, who it's allocated to, member-wise dues collected toward it, and
+ * the actual bank repayments recorded against it. Every figure is read
+ * straight off the loan document or composed from existing pure utilities;
+ * nothing here recomputes a schedule or re-derives `totals.outstanding`.
+ *
+ * Three write paths, each used for exactly what it's for (never mixed):
+ *   - `GroupFundEventSheet`'s "contribution" mode (member dues — ordinary
+ *     outbox, locked to the loan's own purpose, Phase 4F);
+ *   - `GroupLoanRepaymentSheet` → `recordLoanRepayment` (a plain bank
+ *     repayment, ordinary outbox) or `repayWithAdvance` (one with an
+ *     organiser advance, trusted backend only);
+ *   - the same trusted backend's `reverseAdvanceRepayment`/`correctRepayment`
+ *     for undoing/correcting a repayment — a plain repayment's reversal
+ *     still goes through the ordinary, unmodified `actions.reverse`, exactly
+ *     as the main fund screen already does for every other event.
+ * None of these ever writes to `groupFundLoans/{loanId}` directly from the
+ * client, and no disbursement form exists here (still out of scope).
  */
 export default function GroupFundLoanScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -50,7 +66,9 @@ export default function GroupFundLoanScreen() {
   const { accounts } = useAccounts();
   const { accountTypes } = useAccountTypes();
   const actions = useGroupFundActions();
+  const advanceActions = useGroupLoanAdvanceActions();
   const [collecting, setCollecting] = useState<{ memberId: string; period: string; amount: number } | null>(null);
+  const [repaymentSheet, setRepaymentSheet] = useState<{ mode: "record" | "correct"; target?: GroupFundEvent } | null>(null);
   const { funds, loading: fundsLoading } = useGroupFunds();
   const listed = funds.find((f) => f.id === id) ?? null;
   const { user } = useAuth();
@@ -80,6 +98,23 @@ export default function GroupFundLoanScreen() {
   }, [fund?.members]);
   const typeNames = useMemo(() => new Map(accountTypes.map((t) => [t.id, t.name])), [accountTypes]);
   const accountOptions = useMemo(() => groupFundAccountOptions(accounts, typeNames), [accounts, typeNames]);
+  const accountName = useMemo(() => {
+    const names = new Map(accounts.map((a) => [a.id, a.name]));
+    return (accountId: string) => names.get(accountId) ?? "Deleted account";
+  }, [accounts]);
+
+  // Group Loan Phase 4G: the loan's own bank repayments and their reversals —
+  // a filtered slice of the fund's full history (the same bounded,
+  // already-paginated read the main fund screen already uses), never a
+  // separate query. `loan_disbursement`/`advance_repayment`/`contribution`
+  // kinds are excluded: those are different concerns (member dues are
+  // `GroupFundLoanDuesSection`'s own job, Phase 4F).
+  const history = useGroupFundHistory(fund?.id);
+  const repaymentEvents = useMemo(
+    () => history.events.filter((e) => e.loanId === loanId && (e.kind === "payout" || (e.kind === "reversal" && e.reversedKind === "payout"))),
+    [history.events, loanId]
+  );
+  const reversedIds = useMemo(() => reversedGroupFundEventIds(history.events), [history.events]);
 
   const back = () => (router.canGoBack() ? router.back() : router.replace(`/group-funds/${id}`));
   const header = (title: string) => <PageHeader title={title} icon={<Landmark size={20} color={theme.colors.primary} />} onBack={back} />;
@@ -137,6 +172,29 @@ export default function GroupFundLoanScreen() {
   // every row's `interest`/`payment` was fixed at loan creation.
   const projectedTotalInterest = loan.schedule.reduce((sum, row) => sum + row.interest, 0);
   const projectedTotalPayment = loan.schedule.reduce((sum, row) => sum + row.payment, 0);
+
+  /**
+   * Reverse: a plain repayment goes through the same `actions.reverse` the
+   * main fund screen already uses for every other event (unmodified).
+   * An advance-carrying one must go through the trusted backend — the
+   * builder itself refuses the reverse otherwise (`not_an_advance_repayment`
+   * if this ever got the routing backwards), so this is a UX convenience,
+   * not the authoritative gate.
+   */
+  const onRepaymentPress = (event: GroupFundEvent) => {
+    if (fund.status === "archived" || !canReverseGroupFundEvent(event, reversedIds)) return;
+    appDialog.actionMenu("This repayment", [
+      {
+        text: "Undo",
+        style: "destructive",
+        onPress: () =>
+          void (event.advanceAmount && event.advanceAmount > 0
+            ? advanceActions.reverseAdvanceRepayment(fund.id, loan.id, event.id, todayDateKey(), undefined, loan.version)
+            : actions.reverse(fund.id, event, todayDateKey())),
+      },
+      { text: "Correct details", onPress: () => setRepaymentSheet({ mode: "correct", target: event }) },
+    ]);
+  };
 
   return (
     <PageShell>
@@ -209,6 +267,80 @@ export default function GroupFundLoanScreen() {
           </View>
         </Section>
 
+        <Section title="Bank repayments (actual)" subtitle={loan.status === "closed" ? "Closed — no further repayments can be recorded" : "Tap an entry to undo or correct it"}>
+          <View style={{ gap: theme.space.sm }}>
+            {loan.status !== "closed" ? (
+              <Button variant="primary" onPress={() => setRepaymentSheet({ mode: "record" })}>
+                Record a bank repayment
+              </Button>
+            ) : null}
+            {history.error ? (
+              <ErrorState title="Couldn't load repayments" description={history.error.message} onRetry={history.error.retryable ? history.retry : undefined} />
+            ) : history.loading ? (
+              <LoadingState variant="spinner" />
+            ) : repaymentEvents.length === 0 && !history.hasMore ? (
+              <Text style={muted}>No bank repayments recorded yet.</Text>
+            ) : repaymentEvents.length === 0 ? (
+              <View style={{ gap: theme.space.sm }}>
+                <Text style={muted}>
+                  None in the {history.events.length} history entries checked so far — an earlier repayment may not be loaded yet.
+                </Text>
+                <Button variant="ghost" onPress={() => void history.loadMore()} disabled={history.loadingMore}>
+                  {history.loadingMore ? "Checking…" : "Check for older entries"}
+                </Button>
+              </View>
+            ) : (
+              <View>
+                {/*
+                 * Phase 4G correction: this list is a client-side filter of
+                 * the fund's own bounded, already-paginated history (SPENDLY-687's
+                 * convention) — not a dedicated loan query (none was added;
+                 * none was genuinely needed). Because other events (member
+                 * dues, transfers, …) share the same page, `history.hasMore`
+                 * says whether MORE HISTORY remains, not whether more
+                 * REPAYMENTS remain — the caption below makes that
+                 * distinction explicit instead of implying this list is
+                 * complete whenever a page boundary is reached.
+                 */}
+                <Text style={[muted, styles.scheduleNote]}>
+                  {history.hasMore
+                    ? `${repaymentEvents.length} repayment${repaymentEvents.length === 1 ? "" : "s"} found in the ${history.events.length} history entries loaded so far — older entries exist and may include more.`
+                    : `${repaymentEvents.length} repayment${repaymentEvents.length === 1 ? "" : "s"} — this fund's full history has been checked, nothing older remains.`}
+                </Text>
+                {repaymentEvents.map((event, i) => {
+                  const row = describeGroupFundEvent(event, fund, accountName);
+                  const undone = reversedIds.has(event.id);
+                  return (
+                    <Pressable
+                      key={event.id}
+                      onPress={() => onRepaymentPress(event)}
+                      disabled={fund.status === "archived" || !canReverseGroupFundEvent(event, reversedIds)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${row.title}, ${row.detail}, ${formatDisplayDate(event.date, settings.dateFormat)}`}
+                      style={[styles.line, i < repaymentEvents.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.border }]}
+                    >
+                      <View style={styles.flex}>
+                        <Text style={[styles.lineTitle, { color: theme.colors.foreground }, undone && styles.struck]}>{row.title}</Text>
+                        <Text style={[styles.lineDetail, muted]}>
+                          {[formatDisplayDate(event.date, settings.dateFormat), row.detail, undone ? "Undone" : null, event.advanceAmount ? `${money(event.advanceAmount)} advance` : null]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </Text>
+                      </View>
+                      <FinancialAmount value={row.heldDelta === 0 ? event.amount : row.heldDelta} currency={currency} size="sm" weight="semibold" sign={row.heldDelta === 0 ? "none" : "auto"} />
+                    </Pressable>
+                  );
+                })}
+                {history.hasMore ? (
+                  <Button variant="ghost" onPress={() => void history.loadMore()} disabled={history.loadingMore}>
+                    {history.loadingMore ? "Checking…" : "Check for older entries"}
+                  </Button>
+                ) : null}
+              </View>
+            )}
+          </View>
+        </Section>
+
         <Section title="Projected amortization schedule" subtitle={`Frozen at setup · total projected interest ${money(projectedTotalInterest)} · total payment ${money(projectedTotalPayment)}`}>
           <Text style={[muted, styles.scheduleNote]}>Never evidence of an actual payment — compare against "Repayment progress" above for what's actually happened.</Text>
           <View>
@@ -274,6 +406,22 @@ export default function GroupFundLoanScreen() {
           }
         />
       ) : null}
+
+      {repaymentSheet ? (
+        <GroupLoanRepaymentSheet
+          visible
+          mode={repaymentSheet.mode}
+          fund={fund}
+          loan={loan}
+          accounts={accountOptions}
+          target={repaymentSheet.target}
+          newEventId={actions.newEventId}
+          recordLoanRepayment={actions.recordLoanRepayment}
+          repayWithAdvance={advanceActions.repayWithAdvance}
+          correctRepayment={advanceActions.correctRepayment}
+          onClose={() => setRepaymentSheet(null)}
+        />
+      ) : null}
     </PageShell>
   );
 }
@@ -288,4 +436,6 @@ const styles = StyleSheet.create({
   lineTitle: { fontSize: 14, fontWeight: "600" },
   lineDetail: { fontSize: 12, marginTop: 2 },
   allocationRow: { gap: 2, paddingVertical: 10 },
+  line: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10 },
+  struck: { textDecorationLine: "line-through" },
 });
