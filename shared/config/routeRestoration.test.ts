@@ -76,6 +76,8 @@ describe("isRestorableRoute", () => {
     expect(isRestorableRoute("/goals")).toBe(true);
     expect(isRestorableRoute("/goals/abc")).toBe(true);
     expect(isRestorableRoute("/group-funds/f1")).toBe(true);
+    // Group Loan Phase 4E: the loan overview is a further nested route under the same prefix.
+    expect(isRestorableRoute("/group-funds/f1/loan")).toBe(true);
     expect(isRestorableRoute("/tax")).toBe(true);
     expect(isRestorableRoute("/tax/2025-26/income")).toBe(true);
     expect(isRestorableRoute("/tax/2025-26/documents")).toBe(true);

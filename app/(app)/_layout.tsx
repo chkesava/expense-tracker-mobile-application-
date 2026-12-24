@@ -283,7 +283,14 @@ function AppShellInner() {
             />
             {/* SPENDLY-687: one Group Fund. */}
             <Stack.Screen
-              name="group-funds/[id]"
+              name="group-funds/[id]/index"
+              options={{
+                animation: "slide_from_right",
+              }}
+            />
+            {/* Group Loan Phase 4E: one loan's overview and schedule. */}
+            <Stack.Screen
+              name="group-funds/[id]/loan"
               options={{
                 animation: "slide_from_right",
               }}

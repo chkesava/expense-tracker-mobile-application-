@@ -48,6 +48,8 @@ describe("resolveAndroidBackAction", () => {
     expect(resolveAndroidBackAction("/goals")).toBe("pop");
     expect(resolveAndroidBackAction("/goals/abc")).toBe("pop");
     expect(resolveAndroidBackAction("/group-funds/f1")).toBe("pop");
+    // Group Loan Phase 4E: the loan overview is a further nested route under the same prefix.
+    expect(resolveAndroidBackAction("/group-funds/f1/loan")).toBe("pop");
     // SPENDLY-290: the tax center and a year's section.
     expect(resolveAndroidBackAction("/tax")).toBe("pop");
     expect(resolveAndroidBackAction("/tax/2025-26/income")).toBe("pop");

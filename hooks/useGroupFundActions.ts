@@ -8,13 +8,16 @@ import {
   commitGroupFundWrite,
   GroupFundInvalidError,
   loadGroupFund,
+  loadGroupFundLoan,
   loadMemberMonthEvents,
   loadReversalContext,
   newGroupFundEventId,
   newGroupFundId,
   newGroupFundKey,
+  newGroupFundLoanId,
 } from "@/services/groupFunds/groupFundStore";
 import type { GroupFund, GroupFundEvent } from "@/shared/types/groupFund";
+import type { GroupLoan } from "@/shared/types/groupFundLoan";
 import { memberMonthStatus, type MemberMonthStatus } from "@/shared/utils/groupFundMath";
 import { groupFundIssueMessage } from "@/shared/utils/groupFundMessages";
 import {
@@ -22,7 +25,10 @@ import {
   buildBackfillContribution,
   buildContribution,
   buildCreateGroupFund,
+  buildCreateGroupLoan,
   buildEditGroupFund,
+  buildLoanDisbursement,
+  buildLoanRepayment,
   buildOpening,
   buildPastPayout,
   buildPayout,
@@ -31,10 +37,13 @@ import {
   type AccountMoveInput,
   type BackfillContributionInput,
   type ContributionInput,
+  type CreateGroupLoanInput,
   type GroupFundConfigInput,
   type GroupFundEditPatch,
   type GroupFundWriteContext,
   type GroupFundWriteResult,
+  type LoanDisbursementInput,
+  type LoanRepaymentInput,
   type OpeningInput,
   type PastPayoutInput,
   type PayoutInput,
@@ -91,9 +100,54 @@ export function useGroupFundActions() {
     [uid]
   );
 
+  /**
+   * Group Loan Phase 4C: the ordinary (outbox) loan writes need both the
+   * fund and the loan loaded fresh from Firestore (never the read-model
+   * copy, same R4.3a reason `run` already loads the fund for). `run` itself
+   * is untouched — this is a second, loan-aware wrapper with the same
+   * commit/error-handling shape, not a replacement.
+   */
+  const runLoan = useCallback(
+    async (
+      scope: string,
+      success: string,
+      build: (ctx: GroupFundWriteContext, fund: GroupFund, loan: GroupLoan | null) => GroupFundWriteResult,
+      fundId: string,
+      loanId: string,
+      eventId: string
+    ): Promise<boolean> => {
+      if (!uid) return false;
+      try {
+        const [fund, loan] = await Promise.all([loadGroupFund(uid, fundId), loadGroupFundLoan(uid, loanId)]);
+        if (!fund) {
+          toast.error("This fund isn't here any more.");
+          return false;
+        }
+        const outcome = await commitGroupFundWrite(uid, build({ uid, nowMs: Date.now(), eventId }, fund, loan), scope, {
+          onLateFailure: (error) => {
+            logError(`groupFunds.${scope}.late`, error);
+            toast.error(friendlyErrorMessage(error, "This change couldn't be saved. Please try again."));
+          },
+        });
+        toast.success(writeSavedMessage(outcome, success));
+        return true;
+      } catch (error) {
+        if (error instanceof GroupFundInvalidError) {
+          toast.error(groupFundIssueMessage(error.issues));
+          return false;
+        }
+        logError(`groupFunds.${scope}`, error);
+        toast.error(friendlyErrorMessage(error, "This change couldn't be saved. Please try again."));
+        return false;
+      }
+    },
+    [uid]
+  );
+
   const newEventId = useCallback(() => (uid ? newGroupFundEventId(uid) : ""), [uid]);
   const newKey = useCallback(() => (uid ? newGroupFundKey(uid) : ""), [uid]);
   const newFundId = useCallback(() => (uid ? newGroupFundId(uid) : ""), [uid]);
+  const newLoanId = useCallback(() => (uid ? newGroupFundLoanId(uid) : ""), [uid]);
 
   const createFund = useCallback(
     (fundId: string, input: GroupFundConfigInput) =>
@@ -135,6 +189,48 @@ export function useGroupFundActions() {
     (fundId: string, eventId: string, input: PastPayoutInput) =>
       run("pastPayout", "Past payout recorded", (ctx, fund) => buildPastPayout(ctx, fund!, input), fundId, eventId),
     [run]
+  );
+
+  /**
+   * Group Loan Phase 4C. `input.loanId` is the id to create — minted once
+   * (`newLoanId()`) and reused on retry, exactly like `createFund`'s own
+   * `fundId`: the loan's own id is its idempotency key, so no separate event
+   * id is passed. `buildCreateGroupLoan` itself refuses when the fund
+   * already has an `activeLoanId` (`loan_active_exists`) — not re-checked
+   * here, since that would duplicate a financial/state validation the
+   * builder already owns.
+   */
+  const createLoan = useCallback(
+    (fundId: string, input: CreateGroupLoanInput) =>
+      run("createLoan", "Loan set up", (ctx, fund) => buildCreateGroupLoan(ctx, fund!, input), fundId, input.loanId),
+    [run]
+  );
+
+  /**
+   * Group Loan Phase 4C: the bank's actual disbursement (once per loan;
+   * `buildLoanDisbursement` itself refuses a second one — `loan_already_disbursed`
+   * — and refuses a loan that isn't this fund's active one — `activeLoanIssues`).
+   */
+  const disburseLoan = useCallback(
+    (fundId: string, loanId: string, eventId: string, input: LoanDisbursementInput) =>
+      runLoan("disburseLoan", "Disbursement recorded", (ctx, fund, loan) => buildLoanDisbursement(ctx, fund, loan, input), fundId, loanId, eventId),
+    [runLoan]
+  );
+
+  /**
+   * Group Loan Phase 4C: an ordinary bank repayment with no organiser
+   * advance. `advance` is deliberately not part of this input type (not
+   * merely left undefined): an advance-carrying repayment hits the
+   * Firestore rule-evaluation budget on this outbox path (Phase 3A.3's own
+   * finding) and must go through the trusted backend instead
+   * (`useGroupLoanAdvanceActions.repayWithAdvance`, Phase 3B.1-3B.3). A
+   * reversal or a correction on a closed loan goes through that same
+   * trusted backend, never this action.
+   */
+  const recordLoanRepayment = useCallback(
+    (fundId: string, loanId: string, eventId: string, input: Omit<LoanRepaymentInput, "advance">) =>
+      runLoan("loanRepayment", "Repayment recorded", (ctx, fund, loan) => buildLoanRepayment(ctx, fund, loan, input), fundId, loanId, eventId),
+    [runLoan]
   );
 
   /**
@@ -229,6 +325,7 @@ export function useGroupFundActions() {
     newEventId,
     newKey,
     newFundId,
+    newLoanId,
     createFund,
     editFund,
     addContribution,
@@ -239,5 +336,8 @@ export function useGroupFundActions() {
     recordPastPayout,
     recordBackfill,
     reverse,
+    createLoan,
+    disburseLoan,
+    recordLoanRepayment,
   };
 }

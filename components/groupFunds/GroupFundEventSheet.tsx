@@ -67,6 +67,15 @@ export type GroupFundEventSheetProps = {
   checkMemberMonth?: (memberId: string, purposeId: string, period: string) => Promise<MemberMonthStatus | null>;
   /** SPENDLY-688: pre-filled from the month view ("record Ravi's October payment"). */
   initial?: { memberId?: string; purposeId?: string; period?: string; amount?: number };
+  /**
+   * Group Loan Phase 4F correction: when set, the purpose is fixed to this id
+   * and shown read-only instead of the usual chip picker — for a caller that
+   * must guarantee which purpose the event lands on (the Loan screen's member
+   * dues, scoped to the loan's own repayment purpose), not a preference the
+   * user can override mid-submit. Every other caller omits it and keeps the
+   * existing picker, unchanged.
+   */
+  lockPurposeId?: string;
   onClose: () => void;
   onSubmit: (eventId: string, values: GroupFundEventValues) => Promise<boolean>;
 };
@@ -84,6 +93,7 @@ export function GroupFundEventSheet({
   newEventId,
   checkMemberMonth,
   initial,
+  lockPurposeId,
   onClose,
   onSubmit,
 }: GroupFundEventSheetProps) {
@@ -122,7 +132,7 @@ export function GroupFundEventSheet({
   useEffect(() => {
     if (!visible) return;
     eventIdRef.current = null;
-    setPurposeId(initial?.purposeId ?? (sourcePurposes.length === 1 ? sourcePurposes[0].id : ""));
+    setPurposeId(lockPurposeId ?? initial?.purposeId ?? (sourcePurposes.length === 1 ? sourcePurposes[0].id : ""));
     setToPurposeId("");
     setMemberId(initial?.memberId ?? "");
     setAccountId(accounts.length === 1 ? accounts[0].id : "");
@@ -301,7 +311,11 @@ export function GroupFundEventSheet({
 
         <View style={styles.group}>
           <Text style={label}>{mode === "transfer" ? "From purpose *" : "Purpose *"}</Text>
-          {chipRow(sourcePurposes, purposeId, setPurposeId, (n) => `Purpose ${n}`)}
+          {lockPurposeId ? (
+            <Chip label={purpose?.name ?? "Purpose"} selected disabled accessibilityLabel={`Purpose ${purpose?.name ?? ""}, fixed`} />
+          ) : (
+            chipRow(sourcePurposes, purposeId, setPurposeId, (n) => `Purpose ${n}`)
+          )}
           {purpose && (mode === "payout" || mode === "pastPayout" || mode === "transfer") ? (
             <Text style={helper}>Holds {money(heldInPurpose)}</Text>
           ) : null}

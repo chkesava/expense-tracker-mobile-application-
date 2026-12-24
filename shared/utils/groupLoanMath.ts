@@ -29,9 +29,10 @@ import {
   type GroupLoanTermsInput,
   type GroupLoanTotals,
 } from "../types/groupFundLoan";
+import type { GroupFund, GroupFundEvent } from "../types/groupFund";
 import { isValidMonthKey, shiftMonthKey } from "./dates";
 import { validatePositiveAmount } from "./goalModel";
-import type { GroupFundDifference } from "./groupFundMath";
+import { memberMonthStatus, type GroupFundDifference, type MemberMonthState } from "./groupFundMath";
 import { isSafeKey } from "./groupFundModel";
 import { roundMoney } from "./money";
 
@@ -396,6 +397,64 @@ export function memberDuesFor(
   const split = allocateEqually(row.payment, allocation.memberIds);
   if (!split.ok) return null;
   return { period, row, allocation, dues: split.dues, savingsPerMember: allocation.savingsPerMember ?? null };
+}
+
+export type GroupLoanMemberDueRow = {
+  memberId: string;
+  /** This member's share of the installment in force for `period` (`memberDuesFor`). 0 when not allocated. */
+  expected: number;
+  /** Received toward the loan's repayment purpose this period, net of reversals (`memberMonthStatus`). */
+  received: number;
+  pending: number;
+  state: MemberMonthState;
+};
+
+export type GroupLoanMonthDues = {
+  period: string;
+  /** Null before the first installment or allocation (nothing is owed yet). */
+  dues: GroupLoanMemberDues | null;
+  rows: GroupLoanMemberDueRow[];
+  expectedTotal: number;
+  collected: number;
+  pending: number;
+};
+
+/**
+ * Group Loan Phase 4F: member-wise dues toward the loan's own repayment
+ * purpose for `period` — **member contributions into the fund**, never the
+ * loan's actual bank repayments or its stored `totals`. Composes two
+ * existing, already-tested pure functions rather than re-implementing
+ * either:
+ *   - `memberDuesFor` for what's owed (the frozen schedule's row split
+ *     across whichever allocation is effective for `period` — effective-
+ *     dated, so an earlier month never moves when a later allocation is
+ *     added);
+ *   - `memberMonthStatus` for what's actually been received (contribution
+ *     and reversal events on the loan's own purpose for that member and
+ *     month) — already handles several partial contributions in one month.
+ * Scoped to `loan.purposeId` only; `fund.purposes`'s own `expectedPerMember`
+ * (what ordinary purposes use) is never read here, since a loan purpose
+ * never has one set — its "expected" always comes from the loan itself.
+ */
+export function groupLoanMemberDues(
+  loan: Pick<GroupLoan, "schedule" | "allocations" | "purposeId">,
+  fund: Pick<GroupFund, "purposes">,
+  monthEvents: readonly GroupFundEvent[],
+  period: string
+): GroupLoanMonthDues {
+  const dues = memberDuesFor(loan, period);
+  const memberIds = dues?.allocation.memberIds ?? [];
+  const rows: GroupLoanMemberDueRow[] = memberIds.map((memberId) => {
+    const expected = roundMoney(dues?.dues[memberId] ?? 0);
+    const { received } = memberMonthStatus(fund, monthEvents, memberId, loan.purposeId, period);
+    const pending = roundMoney(Math.max(0, expected - received));
+    const state: MemberMonthState = pending <= 0.005 ? "paid" : received > 0.005 ? "partial" : "unpaid";
+    return { memberId, expected, received, pending, state };
+  });
+  const expectedTotal = roundMoney(rows.reduce((sum, r) => sum + r.expected, 0));
+  const collected = roundMoney(rows.reduce((sum, r) => sum + r.received, 0));
+  const pending = roundMoney(Math.max(0, expectedTotal - collected));
+  return { period, dues, rows, expectedTotal, collected, pending };
 }
 
 function cleanAllocation(allocation: GroupLoanAllocation): GroupLoanAllocation {

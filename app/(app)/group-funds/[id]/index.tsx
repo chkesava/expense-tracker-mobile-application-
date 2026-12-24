@@ -11,6 +11,7 @@ import { MetaLabel, Section } from "@/components/dashboard/primitives";
 import { GroupFundAccountsSection } from "@/components/groupFunds/GroupFundAccountsSection";
 import { GroupFundBackfillSheet } from "@/components/groupFunds/GroupFundBackfillSheet";
 import { GroupFundEventSheet, type GroupFundEventMode, type GroupFundEventValues } from "@/components/groupFunds/GroupFundEventSheet";
+import { GroupFundLoanFormSheet } from "@/components/groupFunds/GroupFundLoanFormSheet";
 import { GroupFundMonthSection } from "@/components/groupFunds/GroupFundMonthSection";
 import { GroupFundFormSheet } from "@/components/groupFunds/GroupFundFormSheet";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -75,6 +76,7 @@ export default function GroupFundScreen() {
   const [sheetInitial, setSheetInitial] = useState<{ memberId?: string; purposeId?: string; period?: string; amount?: number } | undefined>();
   const [editing, setEditing] = useState(false);
   const [backfilling, setBackfilling] = useState(false);
+  const [settingUpLoan, setSettingUpLoan] = useState(false);
   const currentPeriod = todayDateKey().slice(0, 7);
   const [period, setPeriod] = useState(currentPeriod);
 
@@ -329,6 +331,26 @@ export default function GroupFundScreen() {
           </View>
         </Section>
 
+        <Section title="Loan" subtitle={fund.activeLoanId ? "This fund's bank loan" : "No active loan yet"}>
+          {fund.activeLoanId ? (
+            <View style={{ gap: theme.space.sm }}>
+              <Text style={muted}>A loan is set up for this fund.</Text>
+              <Button variant="secondary" onPress={() => router.push(`/group-funds/${fund.id}/loan` as Href)}>
+                View loan
+              </Button>
+            </View>
+          ) : archived ? (
+            <Text style={muted}>Restore this fund to start a loan.</Text>
+          ) : (
+            <View style={{ gap: theme.space.sm }}>
+              <Text style={muted}>Track a bank loan this fund repays together.</Text>
+              <Button variant="primary" onPress={() => setSettingUpLoan(true)}>
+                Start a loan
+              </Button>
+            </View>
+          )}
+        </Section>
+
         <GroupFundAccountsSection fund={fund} allFunds={funds} accounts={accountInfo} currency={currency} />
 
         <Section title="History" subtitle={archived ? undefined : "Tap an entry to undo it"}>
@@ -411,6 +433,15 @@ export default function GroupFundScreen() {
         onClose={() => setEditing(false)}
         onSubmit={(input) => actions.editFund(fund.id, input)}
       />
+      {!fund.activeLoanId ? (
+        <GroupFundLoanFormSheet
+          visible={settingUpLoan}
+          fund={fund}
+          newLoanId={actions.newLoanId}
+          onClose={() => setSettingUpLoan(false)}
+          onSubmit={(input) => actions.createLoan(fund.id, input)}
+        />
+      ) : null}
     </PageShell>
   );
 }

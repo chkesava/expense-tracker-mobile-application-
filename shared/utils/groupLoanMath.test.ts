@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { GroupFundEvent } from "../types/groupFund";
 import type { GroupLoan, GroupLoanAllocation, GroupLoanEventLike } from "../types/groupFundLoan";
 import { GROUP_LOAN_CALC_VERSION } from "../types/groupFundLoan";
 import {
@@ -9,6 +10,7 @@ import {
   applyGroupLoanRepayment,
   compareScheduleToActual,
   emptyGroupLoanTotals,
+  groupLoanMemberDues,
   groupLoanPrincipal,
   initialGroupLoanAllocation,
   memberDuesFor,
@@ -442,6 +444,78 @@ describe("effective-dated allocations", () => {
     expect(ok).toEqual({ ok: true, allocation: { ...first, memberIds: ["a", "b", "c"] } });
     const bad = initialGroupLoanAllocation(terms, { ...second, effectivePeriod: "2026-02" });
     expect(bad.ok ? [] : bad.issues).toEqual(["allocation_must_start_loan", "participants_mismatch"]);
+  });
+});
+
+describe("groupLoanMemberDues (Phase 4F)", () => {
+  const first: GroupLoanAllocation = { effectivePeriod: "2026-01", memberIds: ["a", "b", "c"], ...approval };
+  const second: GroupLoanAllocation = { effectivePeriod: "2026-06", memberIds: ["a", "b"], ...approval };
+  const fund = { purposes: [{ id: "loan", name: "Loan", cadence: "monthly" as const, loanId: "L1", loanRole: "repayment" as const }] };
+  const contribution = (memberId: string, period: string, amount: number): GroupFundEvent => ({
+    id: `c_${memberId}_${period}_${amount}`,
+    fundId: "F1",
+    kind: "contribution",
+    amount,
+    purposeId: "loan",
+    memberId,
+    date: `${period}-05`,
+    period,
+    createdAtMs: 1_700_000_000_000,
+    actorUid: "admin-uid",
+  });
+
+  it("splits the month's installment across the allocation, never off purpose.expectedPerMember (unset for a loan purpose)", () => {
+    const loan = loanWith({ allocations: [first] });
+    const result = groupLoanMemberDues(loan, fund, [], "2026-01");
+    expect(result.rows.map((r) => r.memberId)).toEqual(["a", "b", "c"]);
+    expect(sumPaise(result.rows.map((r) => r.expected))).toBe(paise(loan.schedule[0].payment));
+    expect(result.rows.every((r) => r.received === 0 && r.state === "unpaid")).toBe(true);
+  });
+
+  it("received comes from contribution/reversal events on the loan's own purpose, supporting several partial payments in one month", () => {
+    const loan = loanWith({ allocations: [first] });
+    const half = loan.schedule[0].payment / 3 / 2;
+    const events = [contribution("a", "2026-01", half), contribution("a", "2026-01", half), contribution("b", "2026-01", loan.schedule[0].payment / 3)];
+    const result = groupLoanMemberDues(loan, fund, events, "2026-01");
+    const a = result.rows.find((r) => r.memberId === "a")!;
+    const b = result.rows.find((r) => r.memberId === "b")!;
+    const c = result.rows.find((r) => r.memberId === "c")!;
+    expect(a.received).toBeCloseTo(half * 2, 2);
+    expect(a.state).toBe("paid");
+    expect(b.state).toBe("paid");
+    expect(c.received).toBe(0);
+    expect(c.state).toBe("unpaid");
+    expect(result.collected).toBeCloseTo(a.received + b.received, 2);
+  });
+
+  it("a reversed contribution is not counted as received, and never marks the member paid", () => {
+    const loan = loanWith({ allocations: [first] });
+    const share = loan.schedule[0].payment / 3;
+    const paid = contribution("a", "2026-01", share);
+    const reversal: GroupFundEvent = { ...paid, id: "rev_1", kind: "reversal", reversedKind: "contribution", reversalOf: paid.id };
+    const result = groupLoanMemberDues(loan, fund, [paid, reversal], "2026-01");
+    const a = result.rows.find((r) => r.memberId === "a")!;
+    expect(a.received).toBe(0);
+    expect(a.state).toBe("unpaid");
+  });
+
+  it("respects effective-dated allocations: an appended change never moves an earlier month's dues", () => {
+    const loan = loanWith({ allocations: [first] });
+    const before = groupLoanMemberDues(loan, fund, [], "2026-02");
+    const appended = appendGroupLoanAllocation(loan, { ...second, effectivePeriod: "2026-04" }, "2026-04");
+    expect(appended.ok).toBe(true);
+    if (!appended.ok) return;
+    const after = { ...loan, allocations: appended.allocations };
+    const stillBefore = groupLoanMemberDues(after, fund, [], "2026-02");
+    expect(stillBefore.rows.map((r) => r.memberId)).toEqual(before.rows.map((r) => r.memberId));
+    const changedMonth = groupLoanMemberDues(after, fund, [], "2026-04");
+    expect(changedMonth.rows.map((r) => r.memberId)).toEqual(["a", "b"]); // "c" dropped by the new allocation
+  });
+
+  it("before the first allocation, no member owes anything — never a crash or a fabricated amount", () => {
+    const loan = loanWith({ allocations: [] });
+    const result = groupLoanMemberDues(loan, fund, [], "2026-01");
+    expect(result).toEqual({ period: "2026-01", dues: null, rows: [], expectedTotal: 0, collected: 0, pending: 0 });
   });
 });
 

@@ -1,0 +1,291 @@
+import { useEffect, useMemo, useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { Landmark } from "lucide-react-native";
+
+import { EmptyState } from "@/components/common/EmptyState";
+import { ErrorState } from "@/components/common/ErrorState";
+import { LoadingState } from "@/components/common/LoadingState";
+import { FinancialAmount } from "@/components/dashboard/FinancialAmount";
+import { MetaLabel, Section } from "@/components/dashboard/primitives";
+import { GroupFundEventSheet, type GroupFundEventValues } from "@/components/groupFunds/GroupFundEventSheet";
+import { GroupFundLoanDuesSection } from "@/components/groupFunds/GroupFundLoanDuesSection";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { PageShell } from "@/components/layout/PageShell";
+import { useAccountTypes } from "@/hooks/useAccountTypes";
+import { useAccounts } from "@/hooks/useAccounts";
+import { useDisplayCurrency } from "@/hooks/useDisplayCurrency";
+import { useGhostMoney } from "@/hooks/useGhostMoney";
+import { useGroupFundActions } from "@/hooks/useGroupFundActions";
+import { useGroupFundLoan } from "@/hooks/useGroupFundLoan";
+import { useGroupFunds } from "@/hooks/useGroupFunds";
+import { logError } from "@/lib/errors";
+import { useAuth } from "@/providers/AuthProvider";
+import { useSettings } from "@/providers/SettingsProvider";
+import { loadGroupFund } from "@/services/groupFunds/groupFundStore";
+import type { GroupFund } from "@/shared/types/groupFund";
+import { formatDisplayDate, formatMonthLabel } from "@/shared/utils/dateDisplay";
+import { groupFundAccountOptions } from "@/shared/utils/groupFundDocs";
+import { useTheme } from "@/theme/ThemeProvider";
+
+/**
+ * Group Loan Phase 4E/4F: one loan's overview, its complete frozen schedule,
+ * who it's allocated to, and member-wise dues collected toward it. No
+ * disbursement or bank-repayment form here (still out of scope). Every
+ * figure is read straight off the loan document or composed from existing
+ * pure utilities; nothing here recomputes a schedule or re-derives
+ * `totals.outstanding`. The one write this screen offers —
+ * `GroupFundEventSheet`'s "contribution" mode — is the same ordinary
+ * contribution/outbox flow every other Group Fund purpose already uses,
+ * scoped to the loan's own repayment purpose; it never touches the loan's
+ * own document or its `totals`.
+ */
+export default function GroupFundLoanScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
+  const { theme } = useTheme();
+  const { settings } = useSettings();
+  const currency = useDisplayCurrency();
+  const money = useGhostMoney(currency);
+  const { accounts } = useAccounts();
+  const { accountTypes } = useAccountTypes();
+  const actions = useGroupFundActions();
+  const [collecting, setCollecting] = useState<{ memberId: string; period: string; amount: number } | null>(null);
+  const { funds, loading: fundsLoading } = useGroupFunds();
+  const listed = funds.find((f) => f.id === id) ?? null;
+  const { user } = useAuth();
+  const [direct, setDirect] = useState<{ id: string; fund: GroupFund | null } | null>(null);
+  useEffect(() => {
+    if (listed || fundsLoading || !user?.uid || !id || direct?.id === id) return;
+    let live = true;
+    void loadGroupFund(user.uid, id)
+      .then((found) => live && setDirect({ id, fund: found }))
+      .catch((failure) => {
+        logError("groupFundLoan.screen.loadFund", failure);
+        if (live) setDirect({ id, fund: null });
+      });
+    return () => {
+      live = false;
+    };
+  }, [listed, fundsLoading, user?.uid, id, direct?.id]);
+  const fund = listed ?? (direct?.id === id ? direct.fund : null);
+  const resolvingFund = !listed && !fundsLoading && direct?.id !== id;
+
+  const loanId = fund?.activeLoanId ?? undefined;
+  const { loan, loading: loanLoading, error: loanError, retry } = useGroupFundLoan(loanId);
+
+  const memberName = useMemo(() => {
+    const names = new Map((fund?.members ?? []).map((m) => [m.id, m.name]));
+    return (memberId: string) => names.get(memberId) ?? "Removed member";
+  }, [fund?.members]);
+  const typeNames = useMemo(() => new Map(accountTypes.map((t) => [t.id, t.name])), [accountTypes]);
+  const accountOptions = useMemo(() => groupFundAccountOptions(accounts, typeNames), [accounts, typeNames]);
+
+  const back = () => (router.canGoBack() ? router.back() : router.replace(`/group-funds/${id}`));
+  const header = (title: string) => <PageHeader title={title} icon={<Landmark size={20} color={theme.colors.primary} />} onBack={back} />;
+
+  if (fundsLoading || resolvingFund) {
+    return (
+      <PageShell scrollable={false}>
+        {header("Loan")}
+        <LoadingState variant="spinner" />
+      </PageShell>
+    );
+  }
+  if (!fund) {
+    return (
+      <PageShell scrollable={false}>
+        {header("Loan")}
+        <EmptyState title="This fund isn't here" description="It may have been deleted, or the link is out of date." />
+      </PageShell>
+    );
+  }
+  if (!fund.activeLoanId) {
+    return (
+      <PageShell scrollable={false}>
+        {header(fund.name)}
+        <EmptyState title="No active loan" description="This fund doesn't have a loan set up right now." />
+      </PageShell>
+    );
+  }
+  if (loanError) {
+    return (
+      <PageShell scrollable={false}>
+        {header(fund.name)}
+        <ErrorState title="Couldn't load this loan" description={loanError.message} onRetry={loanError.retryable ? retry : undefined} />
+      </PageShell>
+    );
+  }
+  if (loanLoading || !loan) {
+    return (
+      <PageShell scrollable={false}>
+        {header(fund.name)}
+        <LoadingState variant="spinner" />
+      </PageShell>
+    );
+  }
+
+  // Authoritative, stored figures only. `totals.outstanding` is maintained by
+  // the write builders from actual repayment events — never re-derived here
+  // from the projected schedule's `closing` column.
+  const disbursed = loan.totals.disbursedPrincipal ?? 0;
+  const remainingDisbursement = Math.max(0, loan.sanctionedPrincipal - disbursed);
+  const muted = { color: theme.colors.mutedForeground };
+
+  // Presentation-only totals of the frozen schedule's own already-computed
+  // rows (not a recalculation of the schedule itself, and not `totals.*`):
+  // every row's `interest`/`payment` was fixed at loan creation.
+  const projectedTotalInterest = loan.schedule.reduce((sum, row) => sum + row.interest, 0);
+  const projectedTotalPayment = loan.schedule.reduce((sum, row) => sum + row.payment, 0);
+
+  return (
+    <PageShell>
+      {header(loan.name)}
+      <View style={{ gap: theme.space.md, paddingBottom: theme.space.xl }}>
+        <Section title="Loan overview" subtitle={loan.status === "closed" ? "Closed" : "Active"}>
+          <View style={{ gap: theme.space.sm }}>
+            <View style={styles.stats}>
+              <View style={styles.stat}>
+                <MetaLabel>Sanctioned principal</MetaLabel>
+                <FinancialAmount value={loan.sanctionedPrincipal} currency={currency} size="md" weight="bold" />
+              </View>
+              <View style={styles.stat}>
+                <MetaLabel>Interest-bearing principal</MetaLabel>
+                <FinancialAmount value={loan.interestBearingPrincipal} currency={currency} size="md" weight="semibold" />
+              </View>
+              <View style={styles.stat}>
+                <MetaLabel>Disbursed so far</MetaLabel>
+                <FinancialAmount value={disbursed} currency={currency} size="md" weight="semibold" />
+                {disbursed === 0 ? <Text style={muted}>Not yet disbursed</Text> : null}
+              </View>
+              <View style={styles.stat}>
+                <MetaLabel>Remaining to disburse</MetaLabel>
+                <FinancialAmount value={remainingDisbursement} currency={currency} size="md" weight="semibold" />
+              </View>
+              <View style={styles.stat}>
+                <MetaLabel>Annual rate</MetaLabel>
+                <Text style={[styles.value, { color: theme.colors.foreground }]}>{loan.annualRatePct}%</Text>
+              </View>
+              <View style={styles.stat}>
+                <MetaLabel>Tenure</MetaLabel>
+                <Text style={[styles.value, { color: theme.colors.foreground }]}>{loan.tenureMonths} months</Text>
+              </View>
+              <View style={styles.stat}>
+                <MetaLabel>Monthly installment</MetaLabel>
+                <FinancialAmount value={loan.installment} currency={currency} size="md" weight="semibold" />
+              </View>
+              <View style={styles.stat}>
+                <MetaLabel>Outstanding (actual)</MetaLabel>
+                <FinancialAmount value={loan.totals.outstanding} currency={currency} size="md" weight="bold" />
+              </View>
+            </View>
+            {loan.reopenedAtMs ? <Text style={muted}>Reopened {formatDisplayDate(new Date(loan.reopenedAtMs), settings.dateFormat)}</Text> : null}
+          </View>
+        </Section>
+
+        <GroupFundLoanDuesSection
+          fund={fund}
+          loan={loan}
+          currency={currency}
+          onCollect={(memberId, period, amount) => setCollecting({ memberId, period, amount })}
+        />
+
+        <Section title="Repayment progress (actual)" subtitle="From real bank repayments, not the projection below">
+          <View style={styles.stats}>
+            <View style={styles.stat}>
+              <MetaLabel>Principal repaid</MetaLabel>
+              <FinancialAmount value={loan.totals.principalRepaid} currency={currency} size="sm" weight="semibold" />
+            </View>
+            <View style={styles.stat}>
+              <MetaLabel>Interest paid</MetaLabel>
+              <FinancialAmount value={loan.totals.interestPaid} currency={currency} size="sm" weight="semibold" />
+            </View>
+            {loan.totals.advanced ? (
+              <View style={styles.stat}>
+                <MetaLabel>Organiser advance owed</MetaLabel>
+                <FinancialAmount value={(loan.totals.advanced ?? 0) - (loan.totals.advanceRepaid ?? 0)} currency={currency} size="sm" weight="semibold" />
+              </View>
+            ) : null}
+          </View>
+        </Section>
+
+        <Section title="Projected amortization schedule" subtitle={`Frozen at setup · total projected interest ${money(projectedTotalInterest)} · total payment ${money(projectedTotalPayment)}`}>
+          <Text style={[muted, styles.scheduleNote]}>Never evidence of an actual payment — compare against "Repayment progress" above for what's actually happened.</Text>
+          <View>
+            {loan.schedule.map((row, i) => (
+              <View
+                key={row.installment}
+                style={[styles.scheduleRow, i < loan.schedule.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.border }]}
+              >
+                <View style={styles.flex}>
+                  <Text style={[styles.lineTitle, { color: theme.colors.foreground }]}>
+                    #{row.installment} · {formatMonthLabel(row.period, settings.dateFormat, { long: true })}
+                  </Text>
+                  <Text style={[styles.lineDetail, muted]}>
+                    {money(row.principal)} principal · {money(row.interest)} interest · projected closing {money(row.closing)}
+                  </Text>
+                </View>
+                <FinancialAmount value={row.payment} currency={currency} size="sm" weight="semibold" />
+              </View>
+            ))}
+          </View>
+        </Section>
+
+        <Section title="Participants and allocations" subtitle="Who shares this loan, from this fund's own members">
+          <View>
+            {loan.allocations.map((allocation, i) => (
+              <View
+                key={`${allocation.effectivePeriod}-${allocation.approvedAtMs}`}
+                style={[styles.allocationRow, i < loan.allocations.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.border }]}
+              >
+                <Text style={[styles.lineTitle, { color: theme.colors.foreground }]}>From {formatMonthLabel(allocation.effectivePeriod, settings.dateFormat, { long: true })}</Text>
+                <Text style={[styles.lineDetail, muted]}>{allocation.memberIds.map(memberName).join(", ")}</Text>
+                <Text style={[styles.lineDetail, muted]}>
+                  Approved {formatDisplayDate(new Date(allocation.approvedAtMs), settings.dateFormat)}
+                  {allocation.note ? ` · ${allocation.note}` : ""}
+                </Text>
+              </View>
+            ))}
+          </View>
+        </Section>
+      </View>
+
+      {collecting ? (
+        <GroupFundEventSheet
+          visible
+          mode="contribution"
+          fund={fund}
+          accounts={accountOptions}
+          newEventId={actions.newEventId}
+          checkMemberMonth={(memberId, purposeId, forPeriod) => actions.checkMemberMonth(fund, memberId, purposeId, forPeriod)}
+          initial={{ memberId: collecting.memberId, purposeId: loan.purposeId, period: collecting.period, amount: collecting.amount }}
+          lockPurposeId={loan.purposeId}
+          onClose={() => setCollecting(null)}
+          onSubmit={(eventId: string, v: GroupFundEventValues) =>
+            actions.addContribution(fund.id, eventId, {
+              purposeId: v.purposeId,
+              memberId: v.memberId,
+              amount: v.amount,
+              date: v.date,
+              period: v.period,
+              accountId: v.accountId,
+              note: v.note || undefined,
+            })
+          }
+        />
+      ) : null}
+    </PageShell>
+  );
+}
+
+const styles = StyleSheet.create({
+  stats: { flexDirection: "row", flexWrap: "wrap", gap: 16 },
+  stat: { gap: 2, minWidth: 130 },
+  value: { fontSize: 15, fontWeight: "700" },
+  flex: { flex: 1 },
+  scheduleRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10 },
+  scheduleNote: { marginBottom: 8, fontSize: 11 },
+  lineTitle: { fontSize: 14, fontWeight: "600" },
+  lineDetail: { fontSize: 12, marginTop: 2 },
+  allocationRow: { gap: 2, paddingVertical: 10 },
+});
