@@ -31,16 +31,14 @@ export type GroupLoanRepaymentSheetProps = {
   /** Required when `mode === "correct"` — the repayment being corrected. */
   target?: GroupFundEvent;
   newEventId: () => string;
-  /** Group Loan Phase 4C — the ordinary outbox path. Never carries an advance. */
-  recordLoanRepayment: (fundId: string, loanId: string, eventId: string, input: Omit<LoanRepaymentInput, "advance">) => Promise<boolean>;
-  /** Group Loan Phase 3B.1-3B.3 — the trusted backend. Only path for an advance, and the only path for any correction. */
-  repayWithAdvance: (fundId: string, loanId: string, eventId: string, input: LoanRepaymentInput, expectedLoanVersion?: number) => Promise<GroupLoanAdvanceOpResponse>;
+  /** Group Loan Phase 4C — the ordinary outbox path. Used for every plain repayment (Phase 6A: the only path, now that the organiser-advance mechanic is retired). */
+  recordLoanRepayment: (fundId: string, loanId: string, eventId: string, input: LoanRepaymentInput) => Promise<boolean>;
   correctRepayment: (
     fundId: string,
     loanId: string,
     targetEventId: string,
     date: string,
-    replacement: Omit<LoanRepaymentInput, "advance">,
+    replacement: LoanRepaymentInput,
     expectedLoanVersion?: number
   ) => Promise<GroupLoanAdvanceOpResponse>;
   onClose: () => void;
@@ -55,16 +53,15 @@ export type GroupLoanRepaymentSheetProps = {
  *
  * Routing (decided here, not left to the caller, since it depends on this
  * form's own state):
- *   - `mode === "record"`, no advance entered → `recordLoanRepayment`
- *     (ordinary outbox write, works offline, Phase 4C).
- *   - `mode === "record"`, an advance entered   → `repayWithAdvance`
- *     (online-only trusted backend, Phase 3B.1-3B.3) — required, since an
- *     advance-carrying repayment fails the Firestore rule-evaluation budget
- *     on the ordinary path (Phase 3A.3's own finding).
- *   - `mode === "correct"` (any repayment, advance or not) → `correctRepayment`
- *     (trusted backend, unconditionally — Phase 3A.3 found the correction
- *     budget failure applies regardless of advance; there is no ordinary
- *     client-side correction path at all).
+ *   - `mode === "record"` → `recordLoanRepayment` (ordinary outbox write,
+ *     works offline, Phase 4C). Phase 6A retired the organiser-advance
+ *     mechanic (docs/GROUP_LOAN_PHASE_6A.md, following Phase 5F's audit) —
+ *     a repayment can never be recorded for more than the group has actually
+ *     collected; a real shortfall stays visible as pending member dues.
+ *   - `mode === "correct"` (any repayment) → `correctRepayment` (trusted
+ *     backend, unconditionally — Phase 3A.3 found the correction budget
+ *     failure applies regardless of advance; there is no ordinary
+ *     client-side correction path at all). Preserved unchanged by Phase 6A.
  */
 export function GroupLoanRepaymentSheet({
   visible,
@@ -75,7 +72,6 @@ export function GroupLoanRepaymentSheet({
   target,
   newEventId,
   recordLoanRepayment,
-  repayWithAdvance,
   correctRepayment,
   onClose,
 }: GroupLoanRepaymentSheetProps) {
@@ -85,7 +81,6 @@ export function GroupLoanRepaymentSheet({
   const [amount, setAmount] = useState("");
   const [principalPart, setPrincipalPart] = useState("");
   const [interestPart, setInterestPart] = useState("");
-  const [advance, setAdvance] = useState("");
   const [date, setDate] = useState(todayDateKey());
   const [accountId, setAccountId] = useState("");
   const [recipient, setRecipient] = useState("");
@@ -101,7 +96,6 @@ export function GroupLoanRepaymentSheet({
     setAmount(prefill ? String(prefill.amount) : "");
     setPrincipalPart(prefill?.principalPart !== undefined ? String(prefill.principalPart) : "");
     setInterestPart(prefill?.interestPart !== undefined ? String(prefill.interestPart) : "");
-    setAdvance("");
     setDate(todayDateKey());
     setAccountId(prefill?.accountId ?? (accounts.length === 1 ? accounts[0].id : ""));
     setRecipient(prefill?.recipient ?? "");
@@ -149,7 +143,6 @@ export function GroupLoanRepaymentSheet({
       toast.error(groupFundIssueMessage([...new Set(issues)]));
       return;
     }
-    const advanceValue = advance.trim() ? parseGroupFundAmount(advance) : undefined;
 
     setBusy(true);
     try {
@@ -187,13 +180,8 @@ export function GroupLoanRepaymentSheet({
         reference: reference.trim() || undefined,
         note: note.trim() || undefined,
       };
-      if (advanceValue && advanceValue > 0) {
-        const result = await repayWithAdvance(fund.id, loan.id, eventId, { ...base, advance: advanceValue }, loan.version);
-        if (result.ok) onClose();
-      } else {
-        const ok = await recordLoanRepayment(fund.id, loan.id, eventId, base);
-        if (ok) onClose();
-      }
+      const ok = await recordLoanRepayment(fund.id, loan.id, eventId, base);
+      if (ok) onClose();
     } finally {
       setBusy(false);
     }
@@ -235,21 +223,6 @@ export function GroupLoanRepaymentSheet({
           </View>
         </View>
         <Text style={helper}>Principal + interest must equal the amount.</Text>
-
-        {mode === "record" ? (
-          <View style={styles.group}>
-            <Text style={label}>Organiser advance (optional)</Text>
-            <Input
-              leadingIcon={<CurrencyPrefix />}
-              value={advance}
-              onChangeText={setAdvance}
-              placeholder="Only if you covered part of this from your own money"
-              keyboardType="decimal-pad"
-              accessibilityLabel="Organiser advance"
-            />
-            <Text style={helper}>Leave blank unless you personally covered part of this payment. Goes through the online-only trusted path.</Text>
-          </View>
-        ) : null}
 
         <View style={styles.group}>
           <Text style={label}>Paid from *</Text>

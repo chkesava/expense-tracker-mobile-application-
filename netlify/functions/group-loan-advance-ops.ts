@@ -1,9 +1,15 @@
 /**
  * Group Loan Phase 3B.1 (docs/GROUP_LOAN_PHASE_3B_1.md) — the trusted backend
- * for the three Group Loan operations Firestore security rules cannot accept
- * within the emulator's measured 1000-expression rule-evaluation budget
- * (docs/GROUP_LOAN_PHASE_3A_3.md): a repayment carrying an organiser advance,
- * its reversal, and a closed-loan repayment correction.
+ * for the Group Loan operations Firestore security rules cannot accept within
+ * the emulator's measured 1000-expression rule-evaluation budget
+ * (docs/GROUP_LOAN_PHASE_3A_3.md): reversing a historical repayment that
+ * carried an organiser advance, and a closed-loan repayment correction.
+ *
+ * Phase 6A (docs/GROUP_LOAN_PHASE_6A.md) retired the organiser-advance
+ * mechanic itself, and Phase 6B (docs/GROUP_LOAN_PHASE_6B.md) removed the
+ * `repay_with_advance` request mode this module used to also handle, since
+ * nothing could ever again build it a valid write (see
+ * `shared/utils/groupLoanAdvanceOpsCore.ts`'s own module comment).
  *
  * Modeled on `ganesh-draw.ts` (auth, transaction, idempotency) and
  * `epf-cron.ts` (the read-model dual-write), and structured like
@@ -16,14 +22,14 @@
  * All the financial logic — the write plan, the increments, the account
  * balance math — is the SAME pure code the client uses
  * (`shared/utils/groupLoanAdvanceOpsCore.ts`, which itself only calls
- * `buildLoanRepayment` / `buildReversal` / `buildLoanRepaymentCorrection` /
- * `groupFundWritePlanToOps` / `journalBalanceOpsWith`). This module is only
- * the trusted *execution*: reading the real documents, deciding ownership,
- * running the Admin SDK transaction, and (eventually) the read-model push.
+ * `buildReversal` / `buildLoanRepaymentCorrection` / `groupFundWritePlanToOps`
+ * / `journalBalanceOpsWith`). This module is only the trusted *execution*:
+ * reading the real documents, deciding ownership, running the Admin SDK
+ * transaction, and (eventually) the read-model push.
  *
- * Normal repayments and disbursements are NOT handled here and must keep
- * going through the existing client-side path unchanged
- * (`shared/utils/groupFundWrites.ts` via `commitGroupFundWrite`).
+ * Normal repayments, disbursements, and plain-repayment reversals are NOT
+ * handled here and must keep going through the existing client-side path
+ * unchanged (`shared/utils/groupFundWrites.ts` via `commitGroupFundWrite`).
  *
  * DISABLED FOR PRODUCTION (Phase 3B.1 scope): `ports.enabled()` refuses every
  * request unless `GROUP_LOAN_ADVANCE_OPS_ENABLED` is exactly `"true"` in the
@@ -49,7 +55,7 @@ import {
 } from "../../shared/utils/groupLoanAdvanceOpsCore";
 import type { GroupFund, GroupFundEvent } from "../../shared/types/groupFund";
 import type { GroupLoan } from "../../shared/types/groupFundLoan";
-import type { LoanRepaymentCorrectionInput, LoanRepaymentInput } from "../../shared/utils/groupFundWrites";
+import type { LoanRepaymentCorrectionInput } from "../../shared/utils/groupFundWrites";
 import { createServerPush } from "./_readmodelServerPush";
 import { serverPushPorts } from "./readmodel-push";
 
@@ -129,12 +135,6 @@ function parseRequest(body: unknown): GroupLoanAdvanceOpRequest | null {
   if (!fundId || !loanId) return null;
   const expectedLoanVersion = typeof b.expectedLoanVersion === "number" ? b.expectedLoanVersion : undefined;
 
-  if (b.mode === "repay_with_advance") {
-    const eventId = typeof b.eventId === "string" ? b.eventId : "";
-    const input = b.input as LoanRepaymentInput | undefined;
-    if (!eventId || !input || typeof input !== "object") return null;
-    return { mode: "repay_with_advance", fundId, loanId, eventId, input, expectedLoanVersion };
-  }
   if (b.mode === "reverse_repayment") {
     const targetEventId = typeof b.targetEventId === "string" ? b.targetEventId : "";
     const date = typeof b.date === "string" ? b.date : "";
@@ -172,22 +172,22 @@ async function readRequestDocs(
   if (!fundSnap.exists) issues.push("fund_not_found");
   if (!loanSnap.exists) issues.push("loan_not_found");
 
+  // Both surviving modes (`reverse_repayment`, `correct_repayment`) always
+  // target an existing event.
   let targetEvent: GroupFundEvent | null = null;
   let knownEvents: GroupFundEvent[] = [];
-  if (request.mode !== "repay_with_advance") {
-    const targetSnap = await txn.get(`users/${uid}/groupFundEvents/${request.targetEventId}`);
-    if (!targetSnap.exists) {
-      issues.push("target_event_not_found");
-    } else {
-      targetEvent = { ...(targetSnap.data() as Omit<GroupFundEvent, "id">), id: targetSnap.id };
-      knownEvents = [targetEvent];
-      // Earlier reversals of this target — the same shape `loadReversalContext`
-      // already reads client-side, so `reversedGroupFundEventIds` /
-      // `buildReversal` / `buildLoanRepaymentCorrection` refuse a second undo
-      // exactly as they do there.
-      const reversals = await txn.queryEquals(`users/${uid}/groupFundEvents`, "reversalOf", request.targetEventId, 5);
-      for (const snap of reversals) knownEvents.push({ ...(snap.data() as Omit<GroupFundEvent, "id">), id: snap.id });
-    }
+  const targetSnap = await txn.get(`users/${uid}/groupFundEvents/${request.targetEventId}`);
+  if (!targetSnap.exists) {
+    issues.push("target_event_not_found");
+  } else {
+    targetEvent = { ...(targetSnap.data() as Omit<GroupFundEvent, "id">), id: targetSnap.id };
+    knownEvents = [targetEvent];
+    // Earlier reversals of this target — the same shape `loadReversalContext`
+    // already reads client-side, so `reversedGroupFundEventIds` /
+    // `buildReversal` / `buildLoanRepaymentCorrection` refuse a second undo
+    // exactly as they do there.
+    const reversals = await txn.queryEquals(`users/${uid}/groupFundEvents`, "reversalOf", request.targetEventId, 5);
+    for (const snap of reversals) knownEvents.push({ ...(snap.data() as Omit<GroupFundEvent, "id">), id: snap.id });
   }
 
   return {

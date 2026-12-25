@@ -10,10 +10,10 @@ import {
 } from "@/services/groupFunds/groupLoanAdvanceRemote";
 import { guardGroupLoanAdvanceOp, requestKeyOf } from "@/shared/utils/groupLoanAdvanceGuard";
 import type { GroupLoanAdvanceOpRequest } from "@/shared/utils/groupLoanAdvanceOpsCore";
-import type { LoanRepaymentCorrectionInput, LoanRepaymentInput } from "@/shared/utils/groupFundWrites";
+import type { LoanRepaymentCorrectionInput } from "@/shared/utils/groupFundWrites";
 
 /**
- * Group Loan Phase 3B.2 (docs/GROUP_LOAN_PHASE_3B_2.md) — the three
+ * Group Loan Phase 3B.2 (docs/GROUP_LOAN_PHASE_3B_2.md) — the two surviving
  * operations the trusted backend (Phase 3B.1) handles, wired the same shape
  * as `useGroupFundActions`'s own actions, but online-only: no outbox, no
  * offline queue, and the caller mints the event id once and reuses it on
@@ -21,10 +21,17 @@ import type { LoanRepaymentCorrectionInput, LoanRepaymentInput } from "@/shared/
  * write here. The guard logic itself (sign-in, offline, duplicate submit) is
  * `shared/utils/groupLoanAdvanceGuard.ts`, tested on its own.
  *
+ * Phase 6B (docs/GROUP_LOAN_PHASE_6B.md) removed the third operation,
+ * `repayWithAdvance` — Phase 6A retired the organiser-advance mechanic it
+ * served, so it could never again produce a write different from an
+ * ordinary repayment. `reverseAdvanceRepayment` is kept only for undoing a
+ * HISTORICAL advance-carrying repayment, if one already exists from before
+ * the retirement; `correctRepayment` is unrelated to advances and unaffected.
+ *
  * `GROUP_LOAN_ADVANCE_OPS_ENABLED` is unset in production (Phase 3B.1's own
  * disable switch), so every call here currently gets a 503 from the server —
- * handled like any other expected response, not a crash. These three
- * actions stay unavailable to real users until Phase 3B.3 is approved.
+ * handled like any other expected response, not a crash. These actions stay
+ * unavailable to real users until Phase 3B.3 is approved.
  */
 export function useGroupLoanAdvanceActions() {
   const { user } = useAuth();
@@ -60,12 +67,6 @@ export function useGroupLoanAdvanceActions() {
     [uid, isOnline]
   );
 
-  const repayWithAdvance = useCallback(
-    (fundId: string, loanId: string, eventId: string, input: LoanRepaymentInput, expectedLoanVersion?: number) =>
-      run({ mode: "repay_with_advance", fundId, loanId, eventId, input, expectedLoanVersion }, "Repayment recorded"),
-    [run]
-  );
-
   const reverseAdvanceRepayment = useCallback(
     (fundId: string, loanId: string, targetEventId: string, date: string, note?: string, expectedLoanVersion?: number) =>
       run({ mode: "reverse_repayment", fundId, loanId, targetEventId, date, note, expectedLoanVersion }, "Entry undone"),
@@ -88,5 +89,5 @@ export function useGroupLoanAdvanceActions() {
     [run]
   );
 
-  return { repayWithAdvance, reverseAdvanceRepayment, correctRepayment };
+  return { reverseAdvanceRepayment, correctRepayment };
 }

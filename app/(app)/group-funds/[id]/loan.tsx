@@ -10,7 +10,11 @@ import { FinancialAmount } from "@/components/dashboard/FinancialAmount";
 import { MetaLabel, Section } from "@/components/dashboard/primitives";
 import { GroupFundEventSheet, type GroupFundEventValues } from "@/components/groupFunds/GroupFundEventSheet";
 import { GroupFundLoanDuesSection } from "@/components/groupFunds/GroupFundLoanDuesSection";
+import { GroupLoanAllocationChangeSheet } from "@/components/groupFunds/GroupLoanAllocationChangeSheet";
+import { GroupLoanAllocationSection } from "@/components/groupFunds/GroupLoanAllocationSection";
+import { GroupLoanDisbursementSheet } from "@/components/groupFunds/GroupLoanDisbursementSheet";
 import { GroupLoanRepaymentSheet } from "@/components/groupFunds/GroupLoanRepaymentSheet";
+import { GroupLoanReopenSheet } from "@/components/groupFunds/GroupLoanReopenSheet";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { PageShell } from "@/components/layout/PageShell";
 import { Button } from "@/components/ui/Button";
@@ -47,12 +51,17 @@ import { useTheme } from "@/theme/ThemeProvider";
  *   - `GroupFundEventSheet`'s "contribution" mode (member dues — ordinary
  *     outbox, locked to the loan's own purpose, Phase 4F);
  *   - `GroupLoanRepaymentSheet` → `recordLoanRepayment` (a plain bank
- *     repayment, ordinary outbox) or `repayWithAdvance` (one with an
- *     organiser advance, trusted backend only);
- *   - the same trusted backend's `reverseAdvanceRepayment`/`correctRepayment`
- *     for undoing/correcting a repayment — a plain repayment's reversal
- *     still goes through the ordinary, unmodified `actions.reverse`, exactly
- *     as the main fund screen already does for every other event.
+ *     repayment, ordinary outbox — the only path, since Phase 6A retired the
+ *     organiser-advance mechanic: docs/GROUP_LOAN_PHASE_6A.md, following
+ *     Phase 5F's audit);
+ *   - the trusted backend's `correctRepayment` for correcting a repayment —
+ *     a plain repayment's reversal goes through the ordinary, unmodified
+ *     `actions.reverse`, exactly as the main fund screen already does for
+ *     every other event. `advanceActions.reverseAdvanceRepayment` is kept
+ *     only to correctly undo a historical advance-carrying repayment, if one
+ *     already exists from before Phase 6A (believed none do — the mechanic
+ *     was never enabled in production — but historical data is never
+ *     deleted or left unhandled).
  * None of these ever writes to `groupFundLoans/{loanId}` directly from the
  * client, and no disbursement form exists here (still out of scope).
  */
@@ -69,6 +78,9 @@ export default function GroupFundLoanScreen() {
   const advanceActions = useGroupLoanAdvanceActions();
   const [collecting, setCollecting] = useState<{ memberId: string; period: string; amount: number } | null>(null);
   const [repaymentSheet, setRepaymentSheet] = useState<{ mode: "record" | "correct"; target?: GroupFundEvent } | null>(null);
+  const [disbursing, setDisbursing] = useState(false);
+  const [allocating, setAllocating] = useState(false);
+  const [reopening, setReopening] = useState(false);
   const { funds, loading: fundsLoading } = useGroupFunds();
   const listed = funds.find((f) => f.id === id) ?? null;
   const { user } = useAuth();
@@ -92,10 +104,6 @@ export default function GroupFundLoanScreen() {
   const loanId = fund?.activeLoanId ?? undefined;
   const { loan, loading: loanLoading, error: loanError, retry } = useGroupFundLoan(loanId);
 
-  const memberName = useMemo(() => {
-    const names = new Map((fund?.members ?? []).map((m) => [m.id, m.name]));
-    return (memberId: string) => names.get(memberId) ?? "Removed member";
-  }, [fund?.members]);
   const typeNames = useMemo(() => new Map(accountTypes.map((t) => [t.id, t.name])), [accountTypes]);
   const accountOptions = useMemo(() => groupFundAccountOptions(accounts, typeNames), [accounts, typeNames]);
   const accountName = useMemo(() => {
@@ -183,18 +191,43 @@ export default function GroupFundLoanScreen() {
    */
   const onRepaymentPress = (event: GroupFundEvent) => {
     if (fund.status === "archived" || !canReverseGroupFundEvent(event, reversedIds)) return;
+    // Phase 5B requirement 3: both reversal paths (`repaymentUndo`, shared by
+    // the ordinary and the trusted-backend route — confirmed in
+    // docs/GROUP_LOAN_PHASE_5A_AUDIT.md) already refuse `loan_closed`
+    // authoritatively; this only avoids the avoidable failed round trip by
+    // not offering "Undo" at all once the loan is closed. "Correct details"
+    // stays available either way (`buildLoanRepaymentCorrection` works on a
+    // closed loan by design).
+    const canUndo = loan.status === "active";
     appDialog.actionMenu("This repayment", [
-      {
-        text: "Undo",
-        style: "destructive",
-        onPress: () =>
-          void (event.advanceAmount && event.advanceAmount > 0
-            ? advanceActions.reverseAdvanceRepayment(fund.id, loan.id, event.id, todayDateKey(), undefined, loan.version)
-            : actions.reverse(fund.id, event, todayDateKey())),
-      },
+      ...(canUndo
+        ? [
+            {
+              text: "Undo",
+              style: "destructive" as const,
+              onPress: () =>
+                void (event.advanceAmount && event.advanceAmount > 0
+                  ? advanceActions.reverseAdvanceRepayment(fund.id, loan.id, event.id, todayDateKey(), undefined, loan.version)
+                  : actions.reverse(fund.id, event, todayDateKey())),
+            },
+          ]
+        : []),
       { text: "Correct details", onPress: () => setRepaymentSheet({ mode: "correct", target: event }) },
     ]);
   };
+
+  const onCloseLoan = () => {
+    appDialog.show({
+      title: "Close this loan?",
+      message: "Marks it fully repaid and archives its purposes. You can reopen it later if a correction needs to change its principal.",
+      buttons: [
+        { text: "Not yet", style: "cancel" },
+        { text: "Close loan", style: "destructive", onPress: () => void actions.closeLoan(fund.id, loan.id, actions.newEventId()) },
+      ],
+    });
+  };
+
+  const owedToOrganiser = Math.max(0, (loan.totals.advanced ?? 0) - (loan.totals.advanceRepaid ?? 0));
 
   return (
     <PageShell>
@@ -238,6 +271,21 @@ export default function GroupFundLoanScreen() {
               </View>
             </View>
             {loan.reopenedAtMs ? <Text style={muted}>Reopened {formatDisplayDate(new Date(loan.reopenedAtMs), settings.dateFormat)}</Text> : null}
+            {loan.status === "active" && disbursed === 0 ? (
+              <Button variant="secondary" onPress={() => setDisbursing(true)}>
+                Record bank disbursement
+              </Button>
+            ) : null}
+            {loan.status === "active" && Math.abs(loan.totals.outstanding) <= 0.005 ? (
+              <Button variant="secondary" onPress={onCloseLoan}>
+                Close this loan
+              </Button>
+            ) : null}
+            {loan.status === "closed" ? (
+              <Button variant="secondary" onPress={() => setReopening(true)}>
+                Reopen this loan
+              </Button>
+            ) : null}
           </View>
         </Section>
 
@@ -260,11 +308,21 @@ export default function GroupFundLoanScreen() {
             </View>
             {loan.totals.advanced ? (
               <View style={styles.stat}>
-                <MetaLabel>Organiser advance owed</MetaLabel>
-                <FinancialAmount value={(loan.totals.advanced ?? 0) - (loan.totals.advanceRepaid ?? 0)} currency={currency} size="sm" weight="semibold" />
+                <MetaLabel>Organiser advance owed (historical)</MetaLabel>
+                <FinancialAmount value={owedToOrganiser} currency={currency} size="sm" weight="semibold" />
               </View>
             ) : null}
           </View>
+          {/*
+           * Phase 6A (docs/GROUP_LOAN_PHASE_6A.md): the organiser-advance
+           * mechanic was retired — Phase 5F found it created a personal
+           * lending relationship the organiser should never have to carry.
+           * The figure above is read-only, kept only for any pre-existing
+           * historical loan that already carries one (believed none do; the
+           * mechanic was never enabled in production). There is deliberately
+           * no "pay back the organiser" action anymore — new repayments can
+           * never exceed what the group has actually collected.
+           */}
         </Section>
 
         <Section title="Bank repayments (actual)" subtitle={loan.status === "closed" ? "Closed — no further repayments can be recorded" : "Tap an entry to undo or correct it"}>
@@ -363,23 +421,7 @@ export default function GroupFundLoanScreen() {
           </View>
         </Section>
 
-        <Section title="Participants and allocations" subtitle="Who shares this loan, from this fund's own members">
-          <View>
-            {loan.allocations.map((allocation, i) => (
-              <View
-                key={`${allocation.effectivePeriod}-${allocation.approvedAtMs}`}
-                style={[styles.allocationRow, i < loan.allocations.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.border }]}
-              >
-                <Text style={[styles.lineTitle, { color: theme.colors.foreground }]}>From {formatMonthLabel(allocation.effectivePeriod, settings.dateFormat, { long: true })}</Text>
-                <Text style={[styles.lineDetail, muted]}>{allocation.memberIds.map(memberName).join(", ")}</Text>
-                <Text style={[styles.lineDetail, muted]}>
-                  Approved {formatDisplayDate(new Date(allocation.approvedAtMs), settings.dateFormat)}
-                  {allocation.note ? ` · ${allocation.note}` : ""}
-                </Text>
-              </View>
-            ))}
-          </View>
-        </Section>
+        <GroupLoanAllocationSection fund={fund} loan={loan} onPropose={() => setAllocating(true)} />
       </View>
 
       {collecting ? (
@@ -417,9 +459,38 @@ export default function GroupFundLoanScreen() {
           target={repaymentSheet.target}
           newEventId={actions.newEventId}
           recordLoanRepayment={actions.recordLoanRepayment}
-          repayWithAdvance={advanceActions.repayWithAdvance}
           correctRepayment={advanceActions.correctRepayment}
           onClose={() => setRepaymentSheet(null)}
+        />
+      ) : null}
+
+      {disbursing ? (
+        <GroupLoanDisbursementSheet
+          visible
+          loan={loan}
+          newEventId={actions.newEventId}
+          onClose={() => setDisbursing(false)}
+          onSubmit={(eventId, input) => actions.disburseLoan(fund.id, loan.id, eventId, input)}
+        />
+      ) : null}
+
+      {allocating ? (
+        <GroupLoanAllocationChangeSheet
+          visible
+          fund={fund}
+          loan={loan}
+          newEventId={actions.newEventId}
+          onClose={() => setAllocating(false)}
+          onSubmit={(eventId, input) => actions.changeLoanAllocation(fund.id, loan.id, eventId, input)}
+        />
+      ) : null}
+
+      {reopening ? (
+        <GroupLoanReopenSheet
+          visible
+          newEventId={actions.newEventId}
+          onClose={() => setReopening(false)}
+          onSubmit={(eventId, input) => actions.reopenLoan(fund.id, loan.id, eventId, input)}
         />
       ) : null}
     </PageShell>
@@ -435,7 +506,6 @@ const styles = StyleSheet.create({
   scheduleNote: { marginBottom: 8, fontSize: 11 },
   lineTitle: { fontSize: 14, fontWeight: "600" },
   lineDetail: { fontSize: 12, marginTop: 2 },
-  allocationRow: { gap: 2, paddingVertical: 10 },
   line: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10 },
   struck: { textDecorationLine: "line-through" },
 });

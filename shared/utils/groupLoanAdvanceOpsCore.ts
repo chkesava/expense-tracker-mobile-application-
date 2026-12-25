@@ -1,9 +1,20 @@
 /**
  * Group Loan Phase 3B.1 (docs/GROUP_LOAN_PHASE_3B_1.md) — the pure core of
- * the trusted backend for the three Group Loan operations whose Firestore
- * security rules were measured to exceed the emulator's rule-evaluation
- * budget (docs/GROUP_LOAN_PHASE_3A_3.md): a repayment carrying an organiser
- * advance, its reversal, and a closed-loan repayment correction.
+ * the trusted backend for the Group Loan operations whose Firestore security
+ * rules were measured to exceed the emulator's rule-evaluation budget
+ * (docs/GROUP_LOAN_PHASE_3A_3.md): reversing a historical repayment that
+ * carried an organiser advance, and a closed-loan repayment correction.
+ *
+ * Phase 6A (docs/GROUP_LOAN_PHASE_6A.md) retired the organiser-advance
+ * mechanic itself (Phase 5F found it created a personal lending relationship
+ * the organiser should never have to carry) — `buildLoanRepayment` no longer
+ * has any advance-aware code path. Phase 6B (docs/GROUP_LOAN_PHASE_6B.md)
+ * removed the `repay_with_advance` request mode this module used to also
+ * handle, since nothing could ever again build it a valid write. Only
+ * `reverse_repayment` (kept for undoing a HISTORICAL advance-carrying
+ * repayment, if one already exists from before the retirement) and
+ * `correct_repayment` (unrelated to advances; corrections exceed the rule
+ * budget regardless) remain.
  *
  * No Firebase import of any kind. This module only ever sees plain objects
  * the caller (a Netlify function, or a test) already read — it never reads
@@ -12,13 +23,12 @@
  * calls already are, and reused unchanged between the Admin SDK transaction
  * and tests.
  *
- * It reuses the existing pure write builders and validators
- * (`buildLoanRepayment`, `buildReversal`, `buildLoanRepaymentCorrection`,
- * `groupFundWritePlanToOps`, `journalBalanceOpsWith`, `accountInfoFromData`)
- * rather than recomputing any financial logic — the server's "independent
- * derivation" is calling the *same* deterministic functions the client does,
- * against whatever this device/request just read, never trusting a number
- * the client sent.
+ * It reuses the existing pure write builders and validators (`buildReversal`,
+ * `buildLoanRepaymentCorrection`, `groupFundWritePlanToOps`,
+ * `journalBalanceOpsWith`, `accountInfoFromData`) rather than recomputing any
+ * financial logic — the server's "independent derivation" is calling the
+ * *same* deterministic functions the client does, against whatever this
+ * device/request just read, never trusting a number the client sent.
  */
 
 import type { GroupFund, GroupFundEvent } from "../types/groupFund";
@@ -27,7 +37,6 @@ import type { MutationOp } from "../types/mutations";
 import type { JournalAccountInfo } from "./journalBalanceOpsCore";
 import type { FieldValueSentinels } from "./firestoreSentinels";
 import {
-  buildLoanRepayment,
   buildReversal,
   buildLoanRepaymentCorrection,
   groupFundWritePlanToOps,
@@ -35,7 +44,6 @@ import {
   type GroupFundWritePlan,
   type GroupFundWriteResult,
   type LoanRepaymentCorrectionInput,
-  type LoanRepaymentInput,
 } from "./groupFundWrites";
 import type { GroupFundIssue } from "./groupFundModel";
 import { journalBalanceOpsWith } from "./journalBalanceOpsCore";
@@ -46,15 +54,6 @@ import { todayDateKey } from "./dates";
 // ---------------------------------------------------------------------------
 
 export type GroupLoanAdvanceOpRequest =
-  | {
-      mode: "repay_with_advance";
-      fundId: string;
-      loanId: string;
-      eventId: string;
-      input: LoanRepaymentInput;
-      /** What the caller last saw. A mismatch against the freshly-read loan is refused before anything is planned. */
-      expectedLoanVersion?: number;
-    }
   | {
       mode: "reverse_repayment";
       fundId: string;
@@ -91,7 +90,6 @@ export type GroupLoanAdvanceOpIssue =
   | "target_event_not_found"
   | "target_event_mismatch"
   | "not_an_advance_repayment"
-  | "advance_required"
   | "loan_version_stale"
   | GroupFundIssue;
 
@@ -112,13 +110,14 @@ export type GroupLoanAdvanceOpPlanResult =
  * Decides and builds the exact write plan for one request, from docs the
  * caller already read. Pure: given the same inputs, always the same plan.
  *
- * Deliberately narrow: `repay_with_advance` refuses a request with no
- * advance (that belongs on the existing client path, which already handles
- * it fully offline), and `reverse_repayment` refuses to reverse a plain
- * repayment that never had one (same reason — `buildReversal` already works
- * for that client-side and must keep working there unmodified). Only
- * `correct_repayment` is unconditional, since the Phase 3A.3 budget failure
- * for corrections is not specific to advances.
+ * Deliberately narrow: `reverse_repayment` refuses to reverse a plain
+ * repayment that never carried an organiser advance (that belongs on the
+ * existing client path, `actions.reverse`, which already handles it fully
+ * offline and must keep working there unmodified) — this mode exists only to
+ * undo a HISTORICAL advance-carrying repayment (Phase 6A retired the write
+ * path that created new ones; see docs/GROUP_LOAN_PHASE_6A.md,
+ * GROUP_LOAN_PHASE_6B.md). `correct_repayment` is unconditional, since the
+ * Phase 3A.3 budget failure for corrections is not specific to advances.
  */
 export function planGroupLoanAdvanceOp(
   ctx: { uid: string; nowMs: number },
@@ -131,18 +130,7 @@ export function planGroupLoanAdvanceOp(
   let result: GroupFundWriteResult;
   let primaryEventId: string;
 
-  if (request.mode === "repay_with_advance") {
-    if (!request.input.advance || request.input.advance <= 0) {
-      return { ok: false, issues: ["advance_required"] };
-    }
-    primaryEventId = request.eventId;
-    result = buildLoanRepayment(
-      { uid: ctx.uid, nowMs: ctx.nowMs, eventId: request.eventId },
-      docs.fund,
-      docs.loan,
-      request.input
-    );
-  } else if (request.mode === "reverse_repayment") {
+  if (request.mode === "reverse_repayment") {
     const target = docs.targetEvent;
     if (!target) return { ok: false, issues: ["target_event_not_found"] };
     if (!target.advanceAmount || target.advanceAmount <= 0) {
@@ -194,10 +182,10 @@ function checkOwnership(docs: GroupLoanAdvanceOpDocs, request: GroupLoanAdvanceO
   if (docs.fund.id !== request.fundId) issues.push("fund_not_found");
   if (docs.loan.id !== request.loanId) issues.push("loan_not_found");
   if (docs.loan.fundId !== docs.fund.id) issues.push("fund_mismatch");
-  if (request.mode !== "repay_with_advance") {
-    if (docs.targetEvent && docs.targetEvent.fundId !== docs.fund.id) issues.push("target_event_mismatch");
-    if (docs.targetEvent && docs.targetEvent.loanId !== docs.loan.id) issues.push("target_event_mismatch");
-  }
+  // Both surviving modes (`reverse_repayment`, `correct_repayment`) always
+  // carry a `targetEventId` and are read against a real target event.
+  if (docs.targetEvent && docs.targetEvent.fundId !== docs.fund.id) issues.push("target_event_mismatch");
+  if (docs.targetEvent && docs.targetEvent.loanId !== docs.loan.id) issues.push("target_event_mismatch");
   // A fast-fail concurrency hint: the caller's own last-known version against
   // what was just read, inside this same request — not a replacement for the
   // transaction's own serializability (Firestore retries a real write

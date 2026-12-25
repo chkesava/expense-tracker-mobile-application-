@@ -6,7 +6,6 @@ import type { GroupLoan } from "../types/groupFundLoan";
 import { rebuildGroupFundTotals, reconcileGroupFund } from "./groupFundMath";
 import { emptyGroupFundTotals } from "./groupFundModel";
 import {
-  buildAdvanceReimbursement,
   buildCloseGroupLoan,
   buildContribution,
   buildCreateGroupLoan,
@@ -248,86 +247,22 @@ describe("buildLoanDisbursement", () => {
   });
 });
 
-describe("organiser advance", () => {
-  /** Members paid ₹7,000 into the repayment purpose. */
+// Group Loan Phase 6A (docs/GROUP_LOAN_PHASE_6A.md): the organiser-advance
+// mechanic — a repayment carrying `advance`, and `buildAdvanceReimbursement`
+// paying it back — was retired, following Phase 5F's finding that it created
+// a personal lending relationship the organiser should never have to carry.
+// `LoanRepaymentInput` no longer has an `advance` field and
+// `buildAdvanceReimbursement` no longer exists, so the tests this block used
+// to hold (an advance covering a shortfall, its reimbursement, reversing a
+// repayment-with-advance) are gone with the capability they tested. The one
+// test that remains relevant — a repayment can never exceed what the group
+// actually holds — is kept below, renamed.
+describe("a repayment cannot exceed the group's actual held balance (Phase 6A)", () => {
+  /** Members paid ₹7,000 into the repayment purpose — short of the ₹10,000 repayment below. */
   const collected = () => pay(pay(withLoan(), "c1", "m1", 3500), "c2", "m2", 3500);
 
-  it("insufficient member collections can't be paid out on their own", () => {
+  it("insufficient member collections can't be paid out, and there is no way to cover the shortfall from the organiser's own money", () => {
     expect(issuesOf(repay(collected(), "r1", 10_000, 8800, 1200))).toEqual(["exceeds_held"]);
-  });
-
-  it("the organiser's ₹3,000 covers the shortfall: one event, one real debit, no fabricated credit, held never negative", () => {
-    const s = collected();
-    const p = plan(repay(s, "r1", 10_000, 8800, 1200, { advance: 3000 }));
-    // Phase 3A.3: one payout event carries the advance — no companion event.
-    expect(p.events.map((e) => [e.id, e.kind, e.amount])).toEqual([["r1", "payout", 10_000]]);
-    expect(p.events[0]).toMatchObject({ loanId: "L1", purposeId: "L1-loan", accountId: "hdfc", advanceAmount: 3000 });
-    expect(p.accountEntries).toEqual([expect.objectContaining({ id: "gf_r1", direction: "debit", amount: 10_000 })]);
-    expect(p.balanceLegs).toEqual([{ accountId: "hdfc", amountDelta: -10_000, date: "2026-01-25" }]);
-    // The draw is computed as if the organiser's ₹3,000 had already topped up hdfc.
-    expect(p.events[0].heldDraw).toEqual({ hdfc: 10_000 });
-    expect(p.increments).toMatchObject({ "totals.advances": 3000, "totals.payouts": 10_000, "totals.held": -7000 });
-    expect(p.loan!.increments).toEqual({
-      "totals.principalRepaid": 8800,
-      "totals.outstanding": -8800,
-      "totals.interestPaid": 1200,
-      "totals.advanced": 3000,
-    });
-    const after = apply(s, p);
-    expect(after.fund.byPurpose["L1-loan"].held).toBe(0);
-    expect(after.fund.totals.held).toBe(0);
-    expect(after.balances.hdfc).toBe(50_000 + 7000 - 10_000);
-    expect(after.loans.L1.totals).toMatchObject({ advanced: 3000, principalRepaid: 8800 });
-    reconciled(after);
-  });
-
-  it("refuses an advance larger than the payment or too small to cover the shortfall", () => {
-    expect(issuesOf(repay(collected(), "r1", 10_000, 8800, 1200, { advance: 10_000.01 }))).toEqual(["advance_invalid"]);
-    expect(issuesOf(repay(collected(), "r1", 10_000, 8800, 1200, { advance: 2000 }))).toEqual(["exceeds_held"]);
-    expect(issuesOf(repay(collected(), "r1", 10_000, 8800, 1200, { advance: 0 }))).toEqual(["advance_invalid"]);
-  });
-
-  it("the group pays the advance back from later dues, with no balance change", () => {
-    let s = step(collected(), repay(collected(), "r1", 10_000, 8800, 1200, { advance: 3000 }));
-    expect(
-      issuesOf(buildAdvanceReimbursement(ctx("back"), s.fund, s.loans.L1, { amount: 1000, date: "2026-02-10", accountId: "hdfc" }))
-    ).toEqual(["exceeds_held"]);
-    s = pay(s, "c3", "m1", 2000, "2026-02");
-    s = pay(s, "c4", "m2", 2000, "2026-02");
-    expect(issuesOf(buildAdvanceReimbursement(ctx("back"), s.fund, s.loans.L1, { amount: 3000.01, date: "2026-02-10", accountId: "hdfc" }))).toEqual([
-      "exceeds_advance",
-    ]);
-    const p = plan(buildAdvanceReimbursement(ctx("back"), s.fund, s.loans.L1, { amount: 3000, date: "2026-02-10", accountId: "hdfc" }));
-    expect(p.events[0]).toMatchObject({ kind: "advance_repayment", amount: 3000, loanId: "L1", purposeId: "L1-loan" });
-    expect(p.accountEntries).toEqual([]);
-    expect(p.balanceLegs).toEqual([]);
-    expect(p.increments).toMatchObject({ "totals.advancesRepaid": 3000, "totals.held": -3000, "heldByAccount.hdfc": -3000 });
-    expect(p.loan!.increments).toEqual({ "totals.advanceRepaid": 3000 });
-    const before = s.balances.hdfc;
-    s = apply(s, p);
-    expect(s.balances.hdfc).toBe(before);
-    expect(s.fund.byPurpose["L1-loan"].held).toBe(1000);
-    reconciled(s);
-  });
-
-  it("reversing a repayment also reverses its advance — refused once any of it is paid back, otherwise one undo clears all three totals", () => {
-    // Nothing repaid yet: the one reversal undoes principal, interest and advance together.
-    let s = step(collected(), repay(collected(), "r1", 10_000, 8800, 1200, { advance: 3000 }));
-    s = step(s, undo(s, "r1"));
-    expect(s.loans.L1.totals).toMatchObject({ advanced: 0, principalRepaid: 0, interestPaid: 0, outstanding: 120_000 });
-    reconciled(s);
-
-    // Once the group has paid any of the advance back, the repayment (and its advance) can't be undone first.
-    s = step(collected(), repay(collected(), "r2", 10_000, 8800, 1200, { advance: 3000 }));
-    s = pay(pay(s, "c3", "m1", 1500, "2026-02"), "c4", "m2", 1500, "2026-02");
-    s = step(s, buildAdvanceReimbursement(ctx("back"), s.fund, s.loans.L1, { amount: 3000, date: "2026-02-10", accountId: "hdfc" }));
-    expect(issuesOf(undo(s, "r2"))).toEqual(["advance_already_repaid"]);
-    // Undo the pay-back first; the repayment (with its advance) then undoes cleanly.
-    s = step(s, undo(s, "back"));
-    expect(s.loans.L1.totals.advanceRepaid).toBe(0);
-    s = step(s, undo(s, "r2"));
-    expect(s.loans.L1.totals).toMatchObject({ advanced: 0, principalRepaid: 0, interestPaid: 0, outstanding: 120_000 });
-    reconciled(s);
   });
 });
 
@@ -480,5 +415,95 @@ describe("non-loan regression", () => {
     expect(Object.keys(rebuilt.totals).sort()).toEqual(Object.keys(emptyGroupFundTotals()).sort());
     expect(rebuilt.totals).toEqual({ ...emptyGroupFundTotals(), contributions: 100, held: 100 });
     expect(reconcileGroupFund(s.fund, s.events)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Group Loan Phase 5B — targeted additions. The chained close → reopen →
+// correct scenario, and "a correction that changes a closed loan's principal
+// needs an explicit reopen" (above, "corrections after closure"), were
+// already covered before this phase — these tests fill the specific gaps the
+// Phase 5A audit named: reopen reason validation, and what a retry/duplicate
+// submission actually looks like at this pure-function layer. (Phase 5B's own
+// "multiple advances then a single reimbursement" block was removed in Phase
+// 6A along with the organiser-advance mechanic it tested — see
+// docs/GROUP_LOAN_PHASE_6A.md.)
+// ---------------------------------------------------------------------------
+
+describe("Phase 5B: reopen reason validation", () => {
+  function closedL1(): S {
+    let s = withLoan();
+    s = step(s, buildOpening(ctx("open"), s.fund, { purposeId: "L1-loan", amount: 130_000, date: "2026-01-01", accountId: "hdfc" }));
+    s = step(s, repay(s, "rAll", 126_000, 120_000, 6000));
+    return step(s, buildCloseGroupLoan(ctx("close"), s.fund, s.loans.L1));
+  }
+
+  it("refuses a missing, empty or whitespace-only reason", () => {
+    const s = closedL1();
+    expect(issuesOf(buildReopenGroupLoan(ctx(), s.fund, s.loans.L1, { approved: true, reason: "" }))).toEqual(["reason_required"]);
+    expect(issuesOf(buildReopenGroupLoan(ctx(), s.fund, s.loans.L1, { approved: true, reason: "   " }))).toEqual(["reason_required"]);
+    expect(issuesOf(buildReopenGroupLoan(ctx(), s.fund, s.loans.L1, { approved: true, reason: undefined as unknown as string }))).toEqual([
+      "reason_required",
+    ]);
+  });
+
+  it("accepts a reason at exactly the 500-char limit, refuses one character over", () => {
+    const s = closedL1();
+    const atLimit = "x".repeat(500);
+    const overLimit = "x".repeat(501);
+    expect(issuesOf(buildReopenGroupLoan(ctx(), s.fund, s.loans.L1, { approved: true, reason: atLimit }))).toEqual([]);
+    expect(issuesOf(buildReopenGroupLoan(ctx(), s.fund, s.loans.L1, { approved: true, reason: overLimit }))).toEqual(["note_too_long"]);
+  });
+
+  it("trims surrounding whitespace before checking emptiness and length", () => {
+    const s = closedL1();
+    expect(issuesOf(buildReopenGroupLoan(ctx(), s.fund, s.loans.L1, { approved: true, reason: "  Bounced payment  " }))).toEqual([]);
+    const plan1 = plan(buildReopenGroupLoan(ctx("reopen"), s.fund, s.loans.L1, { approved: true, reason: "  Bounced payment  " }));
+    expect(plan1.loan!.fields).toMatchObject({ reopenHistory: [{ atMs: NOW, by: UID, reason: "Bounced payment" }] });
+  });
+});
+
+describe("Phase 5B: duplicate submissions and stale versions (pure-function layer)", () => {
+  /**
+   * These builders are pure: calling one twice with the exact same inputs
+   * produces the exact same plan, including the exact same proposed
+   * `version.next`. That sameness is precisely why a real retry is safe:
+   * the first attempt's commit advances the document's actual stored
+   * version in Firestore, so a second attempt built from the same
+   * (now-stale) in-memory `loan`/`fund` proposes a `version.next` the
+   * database no longer expects, and Firestore's own precondition check
+   * (not this function) rejects it. This test demonstrates the premise
+   * that guarantee rests on, not the Firestore enforcement itself (which
+   * has no pure-function equivalent to call here).
+   */
+  it("buildCloseGroupLoan: two calls against the same unmodified loan propose the identical plan", () => {
+    const s = (() => {
+      let x = withLoan();
+      x = step(x, buildOpening(ctx("open"), x.fund, { purposeId: "L1-loan", amount: 130_000, date: "2026-01-01", accountId: "hdfc" }));
+      return step(x, repay(x, "rAll", 126_000, 120_000, 6000));
+    })();
+    const first = plan(buildCloseGroupLoan(ctx("close"), s.fund, s.loans.L1));
+    const retry = plan(buildCloseGroupLoan(ctx("close"), s.fund, s.loans.L1));
+    expect(retry).toEqual(first);
+    expect(retry.loan!.version).toEqual({ kind: "expect", next: (s.loans.L1.version ?? 0) + 1 });
+  });
+
+  it("buildReopenGroupLoan: a retry from stale state proposes the same version.next the first attempt did", () => {
+    let s = withLoan();
+    s = step(s, buildOpening(ctx("open"), s.fund, { purposeId: "L1-loan", amount: 130_000, date: "2026-01-01", accountId: "hdfc" }));
+    s = step(s, repay(s, "rAll", 126_000, 120_000, 6000));
+    s = step(s, buildCloseGroupLoan(ctx("close"), s.fund, s.loans.L1));
+    const staleLoan = s.loans.L1; // the client's own in-memory copy, never re-fetched
+    const first = plan(buildReopenGroupLoan(ctx("reopen"), s.fund, staleLoan, { approved: true, reason: "Bounced payment" }));
+    // The client applies the first attempt locally (simulating a successful
+    // commit this device didn't get the ack for) ...
+    const applied = apply(s, first);
+    // ... but a naive retry still holding the pre-commit `staleLoan` would
+    // propose the exact same version.next — which Firestore would now reject,
+    // since the real document is already one version ahead.
+    const retry = plan(buildReopenGroupLoan(ctx("reopen"), s.fund, staleLoan, { approved: true, reason: "Bounced payment" }));
+    expect(retry.loan!.version).toEqual(first.loan!.version);
+    expect(applied.loans.L1.version).not.toBe((retry.loan!.version as { next: number }).next - 1);
+    expect(applied.loans.L1.version).toBe((retry.loan!.version as { next: number }).next);
   });
 });

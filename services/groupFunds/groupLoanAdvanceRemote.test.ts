@@ -13,12 +13,17 @@ vi.mock("@/shared/utils/paymentRequestUrl", () => ({
   getPublicAppOrigin: () => "https://spendly.example",
 }));
 
+// Group Loan Phase 6B (docs/GROUP_LOAN_PHASE_6B.md): this module is mode-
+// agnostic — it just posts whatever `GroupLoanAdvanceOpRequest` it's given —
+// so any surviving mode exercises the transport-layer behavior these tests
+// are actually about. `reverse_repayment` replaces the removed
+// `repay_with_advance` mode used here before this phase.
 const REQUEST: GroupLoanAdvanceOpRequest = {
-  mode: "repay_with_advance",
+  mode: "reverse_repayment",
   fundId: "f1",
   loanId: "L1",
-  eventId: "r1",
-  input: { amount: 10_000, principalPart: 8800, interestPart: 1200, date: "2026-01-25", accountId: "hdfc", advance: 3000 },
+  targetEventId: "r1",
+  date: "2026-01-25",
   expectedLoanVersion: 1,
 };
 

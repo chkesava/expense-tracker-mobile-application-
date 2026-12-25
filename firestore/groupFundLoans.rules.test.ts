@@ -364,18 +364,45 @@ describe("disbursement", () => {
   });
 });
 
-describe("repayment with an organiser advance (Phase 3A.3: one event, no companion)", () => {
+// Group Loan Phase 6A (docs/GROUP_LOAN_PHASE_6A.md): the organiser-advance
+// mechanic was retired — `LoanRepaymentInput` no longer carries `advance`,
+// and `buildAdvanceReimbursement` no longer exists (Phase 5F found the
+// mechanic created a personal lending relationship the organiser should
+// never have to carry). `firestore.rules` itself is UNCHANGED this phase —
+// the DIAGNOSTIC tests below, which document real, still-current rule
+// behavior for an advance-shaped write, are kept, but since the app can no
+// longer build such a write at all, they now construct the shape by hand
+// (an ordinary plan, patched to look like the pre-6A one) rather than via
+// the removed builder parameter. This remains useful: the three-way
+// trusted-backend architecture these DIAGNOSTIC tests document
+// (docs/GROUP_LOAN_PHASE_3A_3.md) still exists for `correct_repayment`,
+// unaffected by Phase 6A, and the rule functions themselves
+// (`groupFundLoanAdvanceRepaidDelta`, the `advanced`/`advanceRepaid` bound)
+// are untouched, so their behavior is still worth documenting accurately.
+describe("repayment with an organiser advance (Phase 3A.3: one event, no companion — historical shape only since Phase 6A)", () => {
   async function shortfall() {
     await createFund();
     await createLoan();
-    // Only ₹7,000 of member dues arrived toward this ₹10,000 installment.
+    // Historically, only ₹7,000 of member dues arrived toward this ₹10,000
+    // installment, with the organiser's own ₹3,000 covering the rest. Since
+    // Phase 6A, `buildLoanRepayment` can no longer build that shortfall
+    // itself — so the full ₹10,000 is seeded as real held money here, and
+    // `advanceShapedRepaymentPlan` below relabels ₹3,000 of it as a
+    // historical advance after the fact, purely to keep exercising
+    // `firestore.rules`' own (unchanged) handling of that shape.
     await assertSucceeds(
-      commit(ownerDb(), plan(buildOpening(ctx("open"), await readFund(), { purposeId: "L1-loan", amount: 7000, date: "2026-01-01", accountId: "hdfc" })))
+      commit(ownerDb(), plan(buildOpening(ctx("open"), await readFund(), { purposeId: "L1-loan", amount: 10_000, date: "2026-01-01", accountId: "hdfc" })))
     );
   }
 
-  it("is one event, correctly shaped; held, the loan's advanced total and the account balance all move correctly (state seeded directly — see the DIAGNOSTIC test below)", async () => {
-    await shortfall();
+  /**
+   * Phase 6A: `buildLoanRepayment` no longer has any advance-aware code
+   * path. Builds an ordinary repayment plan and patches it to the exact
+   * shape the retired builder used to produce, so the rule-budget findings
+   * below (about `firestore.rules`, unchanged this phase) remain accurately
+   * tested against a real plan shape, not a guess.
+   */
+  async function advanceShapedRepaymentPlan() {
     const p = plan(
       buildLoanRepayment(ctx("r1"), await readFund(), await readLoan(), {
         amount: 10_000,
@@ -383,29 +410,12 @@ describe("repayment with an organiser advance (Phase 3A.3: one event, no compani
         interestPart: 1200,
         date: "2026-01-25",
         accountId: "hdfc",
-        advance: 3000,
       })
     );
-    // Phase 3A.3: one event, not a two-event companion write.
-    expect(p.events).toHaveLength(1);
-    expect(p.events[0]).toMatchObject({ advanceAmount: 3000 });
-    // The write itself is currently refused by the emulator's rule-evaluation
-    // budget (the DIAGNOSTIC test below) — seed the state it would have
-    // produced, bypassing rules, to prove the application-layer math itself
-    // (reconciliation, totals, balance) is correct independent of that limit.
-    await env.withSecurityRulesDisabled(async (c) => {
-      await commitOps(c.firestore() as unknown as Firestore, appOps(p));
-    });
-    const fund = await readFund();
-    expect(fund.byPurpose["L1-loan"].held).toBe(0);
-    const loan = await readLoan();
-    expect(loan.totals).toMatchObject({ principalRepaid: 8800, interestPaid: 1200, advanced: 3000 });
-    const account = await read<{ currentBalance: number }>("users", OWNER, "accounts", "hdfc");
-    // ₹2,00,000 start − ₹10,000 repayment (the organiser's ₹3,000 never credited any account).
-    expect(account?.currentBalance).toBe(190_000);
-    expect(reconcileGroupFund(fund, [await readEvent("open"), await readEvent("r1")])).toEqual([]);
-    expect(reconcileGroupLoan(loan, [await readEvent("r1")])).toEqual([]);
-  });
+    p.events[0] = { ...p.events[0], advanceAmount: 3000 };
+    p.loan!.increments["totals.advanced"] = 3000;
+    return p;
+  }
 
   // KNOWN LIMITATION (docs/GROUP_LOAN_PHASE_3A_3.md): an exact per-write
   // check that the loan's stored `totals.advanced` delta matches the event's
@@ -416,16 +426,7 @@ describe("repayment with an organiser advance (Phase 3A.3: one event, no compani
   // (groupFundLoanTotalsOk: both non-negative, advanceRepaid <= advanced).
   it("rejects a negative advanced total (the bound the global check still enforces)", async () => {
     await shortfall();
-    const p = plan(
-      buildLoanRepayment(ctx("r1"), await readFund(), await readLoan(), {
-        amount: 10_000,
-        principalPart: 8800,
-        interestPart: 1200,
-        date: "2026-01-25",
-        accountId: "hdfc",
-        advance: 3000,
-      })
-    );
+    const p = await advanceShapedRepaymentPlan();
     p.loan!.increments["totals.advanced"] = -3000;
     await assertFails(commit(ownerDb(), p));
   });
@@ -435,16 +436,7 @@ describe("repayment with an organiser advance (Phase 3A.3: one event, no compani
   // directly, bypassing rules, so the reversal path can still be checked.
   it("DIAGNOSTIC: measures whether this write fits the emulator's rule-evaluation budget", async () => {
     await shortfall();
-    const p = plan(
-      buildLoanRepayment(ctx("r1"), await readFund(), await readLoan(), {
-        amount: 10_000,
-        principalPart: 8800,
-        interestPart: 1200,
-        date: "2026-01-25",
-        accountId: "hdfc",
-        advance: 3000,
-      })
-    );
+    const p = await advanceShapedRepaymentPlan();
     // KNOWN LIMITATION (docs/GROUP_LOAN_PHASE_3A_3.md): measured, not assumed
     // — a single-event repayment-with-advance still exceeds the emulator's
     // 1000-expression rule-evaluation budget. Collapsing the Phase 2.1
@@ -454,7 +446,10 @@ describe("repayment with an organiser advance (Phase 3A.3: one event, no compani
     // `advanceAmount` bound was still enough to tip this write over, even
     // after folding it into the existing split-pairing clause (reusing its
     // kind check) and trying several cheaper forms. Every safe trim measured
-    // identical: still refused. Not enabled in the app until this is resolved.
+    // identical: still refused. (Phase 6A: moot in practice now, since the
+    // app can no longer build this write at all — kept only because
+    // firestore.rules itself is unchanged and this documents its real
+    // behavior.)
     await assertFails(commit(ownerDb(), p));
   });
 
@@ -466,16 +461,7 @@ describe("repayment with an organiser advance (Phase 3A.3: one event, no compani
   // thing under test here.
   it("DIAGNOSTIC: reversing it is also refused by the emulator's rule-evaluation budget", async () => {
     await shortfall();
-    const p = plan(
-      buildLoanRepayment(ctx("r1"), await readFund(), await readLoan(), {
-        amount: 10_000,
-        principalPart: 8800,
-        interestPart: 1200,
-        date: "2026-01-25",
-        accountId: "hdfc",
-        advance: 3000,
-      })
-    );
+    const p = await advanceShapedRepaymentPlan();
     await env.withSecurityRulesDisabled(async (c) => {
       await commitOps(c.firestore() as unknown as Firestore, appOps(p));
     });
@@ -483,7 +469,98 @@ describe("repayment with an organiser advance (Phase 3A.3: one event, no compani
     const rev = plan(buildReversal(ctx("x1"), await readFund(), { target, knownEvents: [target], date: "2026-01-26", loan: await readLoan() }));
     await assertFails(commit(ownerDb(), rev));
   });
+
+  // Phase 6D (docs/GROUP_LOAN_PHASE_6D.md) restored this test — deleted by
+  // Phase 6A along with `buildAdvanceReimbursement` — to prove Phase 6C's
+  // Finding A (docs/GROUP_LOAN_PHASE_6C_AUDIT.md): a forged, mismatched
+  // `totals.advanceRepaid` increment rode along with a hand-crafted, brand
+  // NEW `advance_repayment` event and was accepted, since
+  // `groupFundLoanMoneyUpdate` never tied that field to its event.
+  //
+  // Phase 6F (docs/GROUP_LOAN_PHASE_6F.md, following the feasibility
+  // investigation in docs/GROUP_LOAN_PHASE_6E_FEASIBILITY.md) closed
+  // exactly this shape: `'advance_repayment'` was removed from
+  // `groupFundEventKinds()`'s top-level CREATION whitelist, so no new
+  // standalone `advance_repayment` event — forged or legitimate — can ever
+  // be created again. This test now proves that: the identical write this
+  // test used to prove `assertSucceeds` for is refused outright, before the
+  // forged amount is even considered, because the EVENT's own `kind` is no
+  // longer an allowed value for a create.
+  //
+  // What remains, deliberately unclosed (Finding A's narrower residual, see
+  // Phase 6E §6/§7): `totals.advanced`/`totals.advanceRepaid` are still not
+  // tied to their event's own amount on a REVERSAL of a historical
+  // `advance_repayment` event that already exists from before Phase 6A/6F.
+  // `groupFundLoanMoneyUpdate` was deliberately left untouched this phase
+  // (Phase 6E measured that any added clause there, even a cheap,
+  // no-extra-read one, breaks disbursement/closing/reopening/corrections/
+  // concurrency) — closing that narrower, bounded, non-growing residual
+  // would need a trusted backend, not a rules change, and is out of this
+  // phase's scope.
+  it("rejects creating a brand new advance_repayment event outright, forged amount or not (Phase 6F closes Finding A's one reachable shape)", async () => {
+    await shortfall();
+    await env.withSecurityRulesDisabled(async (c) => {
+      await updateDoc(doc(c.firestore() as unknown as Firestore, "users", OWNER, "groupFundLoans", "L1"), {
+        "totals.advanced": 3000,
+      });
+    });
+
+    const eventAmount = 500;
+    const event: GroupFundEvent = {
+      id: "back",
+      fundId: "f1",
+      kind: "advance_repayment",
+      amount: eventAmount,
+      purposeId: "L1-loan",
+      date: "2026-02-10",
+      accountId: "hdfc",
+      loanId: "L1",
+      actorUid: OWNER,
+      createdAtMs: 1,
+    };
+    const p: GroupFundWritePlan = {
+      fundId: "f1",
+      mode: "update",
+      fields: { lastEventId: "back" },
+      // The fund's own bookkeeping for this event's real amount — exact,
+      // the same shape `groupFundHeldDelta`/`effectIncrements` compute for it.
+      increments: {
+        "totals.advancesRepaid": eventAmount,
+        "byPurpose.L1-loan.advancesRepaid": eventAmount,
+        "totals.held": -eventAmount,
+        "byPurpose.L1-loan.held": -eventAmount,
+        "heldByAccount.hdfc": -eventAmount,
+      },
+      version: { kind: "increment" },
+      events: [event],
+      accountEntries: [],
+      balanceLegs: [],
+      loan: {
+        loanId: "L1",
+        mode: "update",
+        fields: { lastEventId: "back" },
+        // Forged: claims ₹3,000 was paid back when the linked event itself
+        // represents only ₹500 — kept from Phase 6D's test on purpose, to
+        // prove the whole shape is refused regardless of the amount, not
+        // merely because the amount happens to look suspicious.
+        increments: { "totals.advanceRepaid": 3000 },
+        version: { kind: "increment" },
+      },
+      nowMs: 1,
+    };
+    await assertFails(commit(ownerDb(), p));
+  });
 });
+
+// Group Loan Phase 5C/5D's "organiser advance reimbursement" describe block
+// (positive/negative tests of `buildAdvanceReimbursement`) was removed in
+// Phase 6A along with the function it tested — see
+// docs/GROUP_LOAN_PHASE_6A.md. The `advanceRepaid`-vs-event gap those tests
+// documented (docs/GROUP_LOAN_PHASE_5C.md, GROUP_LOAN_PHASE_5D.md) is now
+// moot: with no builder able to produce a new `advance_repayment` event,
+// there is nothing left to misreport. The negative test for a forged,
+// standalone `advance_repayment` event (below, "loan event kinds") still
+// applies and is unaffected.
 
 describe("allocation changes", () => {
   it("appends a new, approved split; earlier months and the schedule are untouched", async () => {

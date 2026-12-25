@@ -23,16 +23,19 @@ import { groupFundIssueMessage } from "@/shared/utils/groupFundMessages";
 import {
   buildAccountMove,
   buildBackfillContribution,
+  buildCloseGroupLoan,
   buildContribution,
   buildCreateGroupFund,
   buildCreateGroupLoan,
   buildEditGroupFund,
+  buildLoanAllocationChange,
   buildLoanDisbursement,
   buildLoanRepayment,
   buildOpening,
   buildPastPayout,
   buildPayout,
   buildPurposeTransfer,
+  buildReopenGroupLoan,
   buildReversal,
   type AccountMoveInput,
   type BackfillContributionInput,
@@ -42,6 +45,7 @@ import {
   type GroupFundEditPatch,
   type GroupFundWriteContext,
   type GroupFundWriteResult,
+  type LoanAllocationChangeInput,
   type LoanDisbursementInput,
   type LoanRepaymentInput,
   type OpeningInput,
@@ -218,18 +222,64 @@ export function useGroupFundActions() {
   );
 
   /**
-   * Group Loan Phase 4C: an ordinary bank repayment with no organiser
-   * advance. `advance` is deliberately not part of this input type (not
-   * merely left undefined): an advance-carrying repayment hits the
-   * Firestore rule-evaluation budget on this outbox path (Phase 3A.3's own
-   * finding) and must go through the trusted backend instead
-   * (`useGroupLoanAdvanceActions.repayWithAdvance`, Phase 3B.1-3B.3). A
-   * reversal or a correction on a closed loan goes through that same
-   * trusted backend, never this action.
+   * Group Loan Phase 4C: an ordinary bank repayment. Phase 6A
+   * (docs/GROUP_LOAN_PHASE_6A.md) retired the organiser-advance mechanic
+   * `LoanRepaymentInput` used to also carry — a repayment can no longer be
+   * recorded for more than the group's own held money actually covers. A
+   * correction on a closed loan still goes through the trusted backend
+   * (`useGroupLoanAdvanceActions.correctRepayment`, Phase 3B.1-3B.3), since
+   * that budget failure isn't specific to advances; a plain reversal goes
+   * through `actions.reverse`, never this action.
    */
   const recordLoanRepayment = useCallback(
-    (fundId: string, loanId: string, eventId: string, input: Omit<LoanRepaymentInput, "advance">) =>
+    (fundId: string, loanId: string, eventId: string, input: LoanRepaymentInput) =>
       runLoan("loanRepayment", "Repayment recorded", (ctx, fund, loan) => buildLoanRepayment(ctx, fund, loan, input), fundId, loanId, eventId),
+    [runLoan]
+  );
+
+  /**
+   * Group Loan Phase 4I: appends an approved, effective-dated allocation
+   * change (who shares the loan from a future month on). The event id is
+   * minted the same way as every other call here even though
+   * `buildLoanAllocationChange` itself writes no event document for this —
+   * idempotency for this specific write comes from the loan's own literal
+   * `version` check (a stale retry is rejected, not re-applied), not from
+   * event-id reuse. `input.approved` must already be `true` by the time this
+   * is called — the UI's own explicit confirmation step sets it, never a
+   * default.
+   */
+  const changeLoanAllocation = useCallback(
+    (fundId: string, loanId: string, eventId: string, input: LoanAllocationChangeInput) =>
+      runLoan("changeLoanAllocation", "Allocation updated", (ctx, fund, loan) => buildLoanAllocationChange(ctx, fund, loan, input), fundId, loanId, eventId),
+    [runLoan]
+  );
+
+  /**
+   * Group Loan Phase 5B: closes a fully-repaid loan. `buildCloseGroupLoan`
+   * itself refuses unless `|loan.totals.outstanding| <= 0.005`
+   * (`loan_outstanding`) — not re-checked here, same reason every other
+   * builder-owned financial gate here is left to the builder. Like
+   * `changeLoanAllocation`, this write touches no event document; its
+   * idempotency is the loan's own `version` expectation.
+   */
+  const closeLoan = useCallback(
+    (fundId: string, loanId: string, eventId: string) =>
+      runLoan("closeLoan", "Loan closed", (ctx, fund, loan) => buildCloseGroupLoan(ctx, fund, loan), fundId, loanId, eventId),
+    [runLoan]
+  );
+
+  /**
+   * Group Loan Phase 5B: reopens a closed loan for a correction that changes
+   * its principal. `input.reason` must already be a non-empty, ≤500-char
+   * string and `input.approved` must already be `true` by the time this is
+   * called — `buildReopenGroupLoan` itself refuses otherwise
+   * (`reason_required`/`approval_required`), and its own confirmation step
+   * (the UI's reopen sheet) is what actually sets `approved: true`, never a
+   * default here.
+   */
+  const reopenLoan = useCallback(
+    (fundId: string, loanId: string, eventId: string, input: { approved: boolean; reason: string }) =>
+      runLoan("reopenLoan", "Loan reopened", (ctx, fund, loan) => buildReopenGroupLoan(ctx, fund, loan, input), fundId, loanId, eventId),
     [runLoan]
   );
 
@@ -339,5 +389,8 @@ export function useGroupFundActions() {
     createLoan,
     disburseLoan,
     recordLoanRepayment,
+    changeLoanAllocation,
+    closeLoan,
+    reopenLoan,
   };
 }

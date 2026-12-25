@@ -1,9 +1,11 @@
 /**
  * Group Loan Phase 3B.2 (docs/GROUP_LOAN_PHASE_3B_2.md) — the client-side
- * guard for the three trusted operations, pulled out of
- * `hooks/useGroupLoanAdvanceActions.ts` so it can be unit-tested without a
- * React rendering harness (none exists in this project for hooks; every
- * other hook here relies on manual QA instead, per `docs/AGENT_WORKFLOW.md`).
+ * guard for the two surviving trusted operations (Phase 6B,
+ * docs/GROUP_LOAN_PHASE_6B.md, removed the third, `repay_with_advance`),
+ * pulled out of `hooks/useGroupLoanAdvanceActions.ts` so it can be
+ * unit-tested without a React rendering harness (none exists in this
+ * project for hooks; every other hook here relies on manual QA instead, per
+ * `docs/AGENT_WORKFLOW.md`).
  *
  * Pure: no React, no network, no Firebase. Decides, before any request is
  * ever sent, whether this call should even be attempted.
@@ -24,7 +26,7 @@ export type GroupLoanAdvanceGuardResult =
 
 /** The id this request's idempotency and in-flight de-duplication hinge on. */
 export function requestKeyOf(request: GroupLoanAdvanceOpRequest): string {
-  return request.mode === "repay_with_advance" ? request.eventId : request.targetEventId;
+  return request.targetEventId;
 }
 
 /**

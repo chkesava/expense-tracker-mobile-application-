@@ -5,10 +5,12 @@
  * `shared/utils/groupLoanAdvanceOpsCore.ts`).
  *
  * Modeled directly on `services/ganesh/ganeshDrawClient.ts`: the client only
- * asks. It cannot choose the numbers or write the result — the three
- * operations this calls are refused by `firestore.rules` for every other
- * caller (docs/GROUP_LOAN_PHASE_3A_3.md), so a tampered build gets a refusal
- * from the server, never a false "saved".
+ * asks. It cannot choose the numbers or write the result — the operations
+ * this calls are refused by `firestore.rules` for every other caller
+ * (docs/GROUP_LOAN_PHASE_3A_3.md), so a tampered build gets a refusal from
+ * the server, never a false "saved". Phase 6B (docs/GROUP_LOAN_PHASE_6B.md)
+ * removed the third operation this used to also send, `repay_with_advance` —
+ * Phase 6A had already retired the organiser-advance mechanic it served.
  *
  * Online-only, same as the draw: no offline queue, no retry loop. A request
  * either reaches the server and gets an answer, or it fails immediately with
@@ -62,7 +64,6 @@ const OWN_ISSUE_TEXT: Partial<Record<GroupLoanAdvanceOpIssue, string>> = {
   target_event_not_found: "That entry isn't here any more.",
   target_event_mismatch: "That entry doesn't belong to this fund or loan.",
   not_an_advance_repayment: "That repayment didn't include an organiser advance.",
-  advance_required: "Enter how much of this you covered yourself.",
   loan_version_stale: "This loan changed elsewhere. Please check it and try again.",
 };
 

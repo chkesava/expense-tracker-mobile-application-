@@ -606,8 +606,8 @@ function payoutPlan(
 
 /**
  * The payout event and its debit entry. `fund` is the fund as it stands just
- * before the payout (it decides `heldDraw`), which for a Phase 2.1 advance or
- * correction already includes the earlier event of the same plan.
+ * before the payout (it decides `heldDraw`), which for a correction already
+ * includes the earlier (reversal) event of the same plan.
  */
 function payoutParts(
   ctx: GroupFundWriteContext,
@@ -1423,33 +1423,7 @@ export type LoanRepaymentInput = {
   recipient?: string;
   reference?: string;
   note?: string;
-  /**
-   * Phase 3A.3: how much of `amount` the organiser paid from their own money
-   * because the members' dues didn't cover it. Stored as `advanceAmount` on
-   * this same repayment event — not a separate `organiser_advance` event
-   * (Phase 2.1–3A.2) — so the batch is one event, not a two-event companion
-   * write. No account leg either way: the bank debit above is the only
-   * balance change, and the advance is owed back to the organiser.
-   */
-  advance?: number;
 };
-
-/**
- * The fund as it would read immediately after the organiser's advance had
- * credited `accountId` (held money only — no event, no account leg). Used
- * only to compute the repayment's own draw (`heldDraw`) and validate it
- * against dues-plus-advance, exactly as the old, separate `organiser_advance`
- * event's effect used to before Phase 3A.3 folded it into the repayment.
- */
-function fundAfterAdvanceCredit(fund: GroupFund, purposeId: string, accountId: string, advanceAmount: number): GroupFund {
-  const current = fund.byPurpose[purposeId] ?? emptyGroupFundTotals();
-  return {
-    ...fund,
-    byPurpose: { ...fund.byPurpose, [purposeId]: { ...current, held: roundMoney(current.held + advanceAmount) } },
-    heldByAccount: { ...fund.heldByAccount, [accountId]: roundMoney((fund.heldByAccount[accountId] ?? 0) + advanceAmount) },
-    totals: { ...fund.totals, held: roundMoney(fund.totals.held + advanceAmount) },
-  };
-}
 
 /**
  * Records one actual bank repayment: an ordinary payout from the loan's
@@ -1458,7 +1432,11 @@ function fundAfterAdvanceCredit(fund: GroupFund, purposeId: string, accountId: s
  * total increments in the same plan. Partial, interest-only, off-schedule and
  * several-per-month repayments are all allowed; nothing is inferred from the
  * projected schedule. Like any payout it can't take more than the loan's
- * purpose holds.
+ * purpose actually, currently holds — Group Funds is group-level money
+ * monitoring only, so a repayment can never be recorded for more than the
+ * group has collected (Phase 6A, docs/GROUP_LOAN_PHASE_6A.md, retiring the
+ * organiser-advance mechanic Phase 5F found to create a personal lending
+ * relationship the organiser should never have to carry).
  */
 export function buildLoanRepayment(
   ctx: GroupFundWriteContext,
@@ -1485,30 +1463,19 @@ export function buildLoanRepayment(
     reference: input.reference,
     note: input.note,
   };
-  if (
-    input.advance !== undefined &&
-    (validateGroupFundAmount(input.advance).length > 0 || roundMoney(input.advance) > roundMoney(input.amount) + 0.005)
-  ) {
-    issues.push("advance_invalid");
-  }
-  const advanceAmount = input.advance !== undefined && issues.length === 0 ? roundMoney(input.advance) : undefined;
-  // The advance is credited first (virtually), so the payout is checked and
-  // drawn against dues + advance, same as before Phase 3A.3.
-  const view = advanceAmount ? fundAfterAdvanceCredit(fund, active.purposeId, input.accountId, advanceAmount) : fund;
-  if (issues.length === 0) issues.push(...payoutIssues(view, payout));
+  if (issues.length === 0) issues.push(...payoutIssues(fund, payout));
   if (issues.length > 0) return { ok: false, issues: [...new Set(issues)] };
 
   const principalPart = roundMoney(input.principalPart);
   const interestPart = roundMoney(input.interestPart);
-  const { event, entry } = payoutParts(ctx, view, payout, {
+  const { event, entry } = payoutParts(ctx, fund, payout, {
     loanId: active.id,
     principalPart,
     interestPart,
     period: input.period,
-    advanceAmount,
   });
   const plan = moneyPlan(ctx, fund, [event], [entry]);
-  const loanWrite = loanTotalsWrite(active.id, ctx.eventId, principalPart, interestPart, advanceAmount ?? 0);
+  const loanWrite = loanTotalsWrite(active.id, ctx.eventId, principalPart, interestPart);
   return { ok: true, plan: { ...plan, loan: loanWrite } };
 }
 
@@ -1589,63 +1556,15 @@ export function buildLoanDisbursement(
   };
 }
 
-export type AdvanceReimbursementInput = {
-  amount: number;
-  date: string;
-  /** The account holding the group's money that now becomes the organiser's again. */
-  accountId: string;
-  note?: string;
-};
-
-/**
- * Phase 2.1: the group pays an organiser advance back from money it holds in
- * the loan's repayment purpose (usually later dues). No balance moves — the
- * money is already in the organiser's account; it just stops being held for
- * others. Can't pay back more than is owed, than the purpose holds, or than
- * the fund holds in that account. Allowed after the loan is closed.
- */
-export function buildAdvanceReimbursement(
-  ctx: GroupFundWriteContext,
-  fund: GroupFund,
-  loan: GroupLoan | null | undefined,
-  input: AdvanceReimbursementInput
-): GroupFundWriteResult {
-  if (!loan || loan.fundId !== fund.id) return fail("loan_unknown");
-  const issues = checkMoneyInput(fund, { ...input, purposeId: loan.purposeId }, { allowArchivedPurpose: true });
-  if (!isSafeKey(input.accountId)) issues.push("account_required");
-  if (issues.length === 0) {
-    const owed = paise(loan.totals.advanced ?? 0) - paise(loan.totals.advanceRepaid ?? 0);
-    const amount = paise(input.amount);
-    if (amount > owed) issues.push("exceeds_advance");
-    else if (amount > paise(purposeHeld(fund, loan.purposeId))) issues.push("exceeds_held");
-    else if (amount > paise(accountHeld(fund, input.accountId))) issues.push("exceeds_account_held");
-  }
-  if (issues.length > 0) return { ok: false, issues };
-  const amount = roundMoney(input.amount);
-  const event = newEvent(ctx, fund.id, {
-    kind: "advance_repayment",
-    amount,
-    purposeId: loan.purposeId,
-    date: input.date,
-    accountId: input.accountId,
-    loanId: loan.id,
-    note: optionalText(input.note),
-  });
-  const plan = moneyPlan(ctx, fund, [event], []);
-  return {
-    ok: true,
-    plan: {
-      ...plan,
-      loan: {
-        loanId: loan.id,
-        mode: "update",
-        fields: { lastEventId: ctx.eventId },
-        increments: { "totals.advanceRepaid": amount },
-        version: { kind: "increment" },
-      },
-    },
-  };
-}
+// `buildAdvanceReimbursement` (organiser-advance reimbursement) was retired
+// in Phase 6A (docs/GROUP_LOAN_PHASE_6A.md) along with the advance mechanic
+// it existed to pay back — Phase 5F found it created a personal lending
+// relationship the organiser should never have to carry. Historical
+// `GroupLoan.totals.advanced`/`advanceRepaid` and `GroupFundEvent.advanceAmount`
+// fields are kept, readable, so any pre-existing data (believed to be none —
+// `GROUP_LOAN_ADVANCE_OPS_ENABLED` was never set in this repo's own config —
+// but not provably none without reading production Firestore) still renders
+// and can still be reversed (`repaymentUndo`/`fundingUndo` below, unchanged).
 
 export type LoanRepaymentCorrectionInput = {
   /** The repayment being corrected. It stays in the history; a reversal undoes it. */
@@ -1654,8 +1573,8 @@ export type LoanRepaymentCorrectionInput = {
   knownEvents: readonly GroupFundEvent[];
   /** Local date of the correction. */
   date: string;
-  /** The repayment as it should have been (no advance). */
-  replacement: Omit<LoanRepaymentInput, "advance">;
+  /** The repayment as it should have been. */
+  replacement: LoanRepaymentInput;
 };
 
 /**

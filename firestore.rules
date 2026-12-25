@@ -807,9 +807,21 @@ service cloud.firestore {
         // this once listed: an advance is now a field on the repayment
         // payout event itself, never a separate event — no production data
         // ever used the old kind.
+        // Phase 6F (docs/GROUP_LOAN_PHASE_6F.md): 'advance_repayment' removed
+        // from this top-level CREATION whitelist — Phase 6A/6B retired the
+        // organiser-advance mechanic entirely, so no application code can
+        // ever legitimately create a new one again, and Phase 6C/6E found
+        // this was the one practically-reachable shape for a hand-crafted
+        // forged write (cheap enough to fit the rule-evaluation budget,
+        // unlike an advance-carrying repayment). The SEPARATE `reversedKind`
+        // whitelist a few lines below (groupFundEventWellFormed) still
+        // includes 'advance_repayment', so reversing a HISTORICAL one stays
+        // fully allowed — only creating a brand new standalone one is now
+        // blocked. See docs/GROUP_LOAN_PHASE_6E_FEASIBILITY.md for the
+        // measurements behind this one-line, zero-budget-cost change.
         return ['opening', 'contribution', 'payout', 'transfer_out', 'transfer_in',
                 'account_move', 'reversal',
-                'loan_disbursement', 'advance_repayment'];
+                'loan_disbursement'];
       }
 
       // Group Loan Phase 3A.2: a disbursement is a loan-tracking event only —
@@ -1330,21 +1342,34 @@ service cloud.firestore {
       // `changed.hasAny(['lastEventId'])` check: every binding here reads
       // another document, so none of it may run for a write that doesn't
       // touch `lastEventId` (an allocation change, a close or a reopen).
-      // Evidentiary standard: principalRepaid, interestPaid and
+      // Evidentiary standard: only principalRepaid, interestPaid and
       // disbursedPrincipal are tied exactly to the linked event (the first
       // two drive `outstanding`, the loan's single most important number).
-      // advanced/advanceRepaid are left to the global bound in
-      // groupFundLoanTotalsOk (`advanceRepaid <= advanced`, both >= 0) — the
-      // same looser standard groupFundMoneyUpdate already uses for a fund's
-      // own per-bucket totals (contributions, payouts, ...), which are
+      // `advanced` and `advanceRepaid` (the UI-facing "organiser advance
+      // owed" figure, docs/GROUP_LOAN_PHASE_5C.md §4) both stay on the
+      // looser global bound in groupFundLoanTotalsOk alone (`advanceRepaid
+      // <= advanced`, both >= 0, never tied to any event's own amount) — the
+      // same standard groupFundMoneyUpdate already uses for a fund's own
+      // per-bucket totals (contributions, payouts, ...), which are
       // reconciled through the one aggregate `held` check, not individually.
+      // This is a known, accepted, unexploitable-cross-user limitation —
+      // see docs/GROUP_LOAN_PHASE_6C_AUDIT.md (Finding A) and the
+      // DIAGNOSTIC test `firestore/groupFundLoans.rules.test.ts` carries for
+      // it (Phase 6D, docs/GROUP_LOAN_PHASE_6D.md).
       // Phase 3A.3 attempted an exact `advanced` check here too (free in
       // theory: `ev` is already fetched, no extra read) and measured it over
       // the emulator's rule-evaluation budget for every ordinary disbursement
       // and repayment write, not only advances or corrections — CEL counts
       // every sub-expression evaluated, read or not; see
       // docs/GROUP_LOAN_PHASE_3A_3.md. It was reverted; `advanced` stays on
-      // the same global-bound standard as `advanceRepaid`.
+      // the global-bound standard. Phase 5D tried the analogous exact check
+      // for `advanceRepaid` too (tying it to groupFundLoanAdvanceRepaidDelta)
+      // and measured it over the emulator's rule-evaluation budget for
+      // disbursement, closing/reopening, closed-loan corrections,
+      // concurrency and even the legitimate advance-reimbursement write
+      // itself — not only advances, the same way the earlier `advanced`
+      // attempt failed. It was reverted; `advanceRepaid` stays on the
+      // global-bound standard too. See docs/GROUP_LOAN_PHASE_5D.md.
       // A closed-loan correction (ev.correctionOf set) is rare and is not
       // held to the same per-bucket evidentiary standard as an ordinary
       // write: verifying its exact net delta needs a second document read
