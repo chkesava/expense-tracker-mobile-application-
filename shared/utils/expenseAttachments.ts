@@ -13,7 +13,8 @@
  * pipeline (`goalImage.ts`), reused rather than copied.
  */
 
-import type { ExpenseAttachment } from "../types/expense";
+import type { Expense, ExpenseAttachment } from "../types/expense";
+import { isActiveLedgerRow } from "./ledgerRow";
 
 export const EXPENSE_ATTACHMENT_MAX = 5;
 export const EXPENSE_ATTACHMENT_FILE = "receipt.jpg";
@@ -131,4 +132,48 @@ export function planExpenseAttachmentSave(input: {
 /** How many more photos fit, counting kept saved photos and new drafts. */
 export function remainingAttachmentSlots(keptSaved: number, drafts: number): number {
   return Math.max(0, EXPENSE_ATTACHMENT_MAX - keptSaved - drafts);
+}
+
+/** One receipt photo with the expense it belongs to, for the photo gallery. */
+export type ExpensePhotoItem = {
+  expenseId: string;
+  attachment: ExpenseAttachment;
+  /** The expense's date (YYYY-MM-DD) and month (YYYY-MM). */
+  date: string;
+  month: string;
+  amount: number;
+  label: string;
+  accountId: string | null;
+};
+
+/**
+ * Every photo on the given (already loaded) expenses, newest expense first,
+ * photos within an expense in their saved order. Removed expenses are left
+ * out. A display list only: amounts are the stored expense amounts, never a
+ * new total.
+ */
+export function collectExpensePhotos(expenses: readonly Expense[]): ExpensePhotoItem[] {
+  const items: ExpensePhotoItem[] = [];
+  for (const e of expenses) {
+    if (!e.id || !isActiveLedgerRow(e)) continue;
+    const photos = normalizeExpenseAttachments(e.attachments);
+    for (const attachment of photos) {
+      items.push({
+        expenseId: e.id,
+        attachment,
+        date: e.date ?? "",
+        month: e.month ?? (e.date ?? "").slice(0, 7),
+        amount: e.amount,
+        label: e.note?.trim() || e.category,
+        accountId: e.accountId ?? null,
+      });
+    }
+  }
+  const order = new Map<string, number>();
+  items.forEach((it, i) => order.set(`${it.expenseId}/${it.attachment.id}`, i));
+  return items.sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+    if (a.expenseId !== b.expenseId) return a.expenseId < b.expenseId ? -1 : 1;
+    return order.get(`${a.expenseId}/${a.attachment.id}`)! - order.get(`${b.expenseId}/${b.attachment.id}`)!;
+  });
 }

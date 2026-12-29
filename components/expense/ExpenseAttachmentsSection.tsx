@@ -1,13 +1,13 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
-import { AlertCircle, Camera, ImagePlus, Undo2, X } from "lucide-react-native";
+import { Camera, ImagePlus, Undo2, X } from "lucide-react-native";
 
+import { ExpensePhotoThumb } from "@/components/expense/ExpensePhotoThumb";
 import { Button } from "@/components/ui/Button";
 import { friendlyErrorMessage, logError } from "@/lib/errors";
 import {
   ExpenseAttachmentError,
-  expensePhotoUrl,
   pickExpensePhotos,
   prepareExpensePhoto,
   type DraftStatus,
@@ -22,43 +22,6 @@ import { space } from "@/theme/tokens";
 export type PhotoDraftState = ExpensePhotoDraft & { status?: DraftStatus; message?: string };
 
 const THUMB = 84;
-
-function SavedThumb({ attachment, index }: { attachment: ExpenseAttachment; index: number }) {
-  const { theme } = useTheme();
-  const [uri, setUri] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    setUri(null);
-    setFailed(false);
-    expensePhotoUrl(attachment.path)
-      .then((u) => !cancelled && setUri(u))
-      .catch((error) => {
-        logError("expenseAttachments.url", error);
-        if (!cancelled) setFailed(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [attachment.path]);
-  if (failed) {
-    return (
-      <View style={[styles.thumbFallback, { backgroundColor: theme.colors.muted }]}>
-        <AlertCircle size={18} color={theme.colors.mutedForeground} />
-        <Text style={[styles.thumbFallbackText, { color: theme.colors.mutedForeground }]}>Offline</Text>
-      </View>
-    );
-  }
-  return (
-    <Image
-      source={uri ? { uri, cacheKey: attachment.path } : undefined}
-      style={[styles.thumbImage, { backgroundColor: theme.colors.muted }]}
-      contentFit="cover"
-      accessibilityLabel={`Saved receipt photo ${index + 1}`}
-      accessible
-    />
-  );
-}
 
 /**
  * Receipt photos on the expense form (SPENDLY-803). Saved photos and newly
@@ -147,12 +110,9 @@ export function ExpenseAttachmentsSection({
           {saved.map((a, i) => {
             const removed = removedIds.includes(a.id);
             return (
-              <View
-                key={a.id}
-                style={[styles.thumb, { borderColor: theme.colors.border, borderRadius: theme.radius.md }]}
-              >
+              <View key={a.id} style={styles.savedWrap}>
                 <View style={{ opacity: removed ? 0.35 : 1 }}>
-                  <SavedThumb attachment={a} index={i} />
+                  <ExpensePhotoThumb attachment={a} size={THUMB} label={`Saved receipt photo ${i + 1}`} />
                 </View>
                 {removed ? (
                   <View style={styles.thumbOverlay} pointerEvents="none">
@@ -281,8 +241,7 @@ const styles = StyleSheet.create({
   thumbRow: { flexDirection: "row", flexWrap: "wrap", gap: 10, paddingTop: 6 },
   thumb: { width: THUMB, height: THUMB, borderWidth: 1, overflow: "visible" },
   thumbImage: { width: THUMB - 2, height: THUMB - 2, borderRadius: 8 },
-  thumbFallback: { width: THUMB - 2, height: THUMB - 2, borderRadius: 8, alignItems: "center", justifyContent: "center", gap: 2 },
-  thumbFallbackText: { fontSize: 10, fontWeight: "600" },
+  savedWrap: { width: THUMB, height: THUMB },
   thumbOverlay: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", borderRadius: 8 },
   corner: {
     position: "absolute",

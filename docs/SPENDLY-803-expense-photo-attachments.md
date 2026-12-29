@@ -59,6 +59,13 @@ If any photo fails (offline, or the expense hasn't reached the server yet), the 
 
 If any upload fails, or the commit fails, this attempt's uploads are deleted and nothing is written. Cancel performs no writes and no deletes. A photo change also makes the edit count as unsaved, so closing asks "Discard changes?".
 
+**Viewing (added at the owner's request during review).**
+- **Transaction Details sheet (Money → Journal) and the full transaction page:** a read-only "Receipt photos · N" card. Tapping a thumbnail shows the photo large in the same sheet, not a nested modal (nested modals broke web focus in SPENDLY-753). It has previous/next, Close and a "Full size" link that opens the signed URL. "See all photos" opens the gallery.
+- **Money → Journal → Photos:** a sub-tab next to History, Income, Audit and Data. It shows every receipt photo on the expenses the journal has loaded, newest first and grouped by month, each with the expense's note and amount. Tapping a photo shows it large with its date, amount and **Open transaction**.
+  - Reads come from the same `useExpenses` list as the journal, so no listener of its own and the read model is respected. Older months arrive through the same Load older / Load all.
+  - 24 photos are shown at a time. Removed expenses are left out.
+- **Signed URLs** are reused in memory for 4 minutes of their 5-minute life, so the strip, the large view and the gallery don't each ask the broker again. They are never persisted.
+
 **Permissions.** The app asks only when the user taps Choose from gallery or Take photo. A refusal shows a message pointing to device settings.
 
 **Web.** Choose from gallery works. Take photo is hidden, as in Goal photos.
@@ -75,7 +82,11 @@ If any upload fails, or the commit fails, this attempt's uploads are deleted and
 - `services/ledger/mutateLedgerTransaction.ts`: `updateExpense` takes an optional `attachments` list; adds `setExpenseAttachments`.
 - `services/ledger/mutateLedgerTransaction.test.ts`: confirms the money operations are identical with and without photos, the list is untouched when omitted, duplicates are removed, and the photos-only write is limited to `attachments` and `updatedAt`.
 - `services/ledger/expenseAttachmentStore.ts` and its test (new): pick, prepare, upload, and the add and edit flows.
-- `components/expense/ExpenseAttachmentsSection.tsx` (new): the receipt-photos UI.
+- `components/expense/ExpenseAttachmentsSection.tsx` (new): the receipt-photos UI on the form.
+- `components/expense/ExpensePhotoThumb.tsx`, `ExpensePhotoViewer.tsx` and `ReceiptPhotosGallery.tsx` (new): the thumbnail with signed-URL reuse, the read-only viewer, and the Photos gallery.
+- `components/ExpenseList.tsx` and `app/(app)/transactions/[id].tsx`: show the viewer on expenses.
+- `app/(app)/ledger.tsx` and `providers/LedgerStateProvider.tsx`: add the `photos` Journal sub-tab.
+- `shared/utils/expenseAttachments.ts`: adds `collectExpensePhotos`, which builds the gallery list (tested).
 - `components/ExpenseForm.tsx`: state, the save order, Retry/Done, and unsaved-change tracking.
 - `supabase/functions/spendly-files/handler.ts` and its test: adds the `expenses` path kind, owned by `users/{uid}/expenses/{id}` and limited to JPEG.
 - `firestore.rules`: adds `expenseAttachmentOk` and `expenseAttachmentsOk`, enforced on expense create and update.
@@ -91,7 +102,7 @@ If any upload fails, or the commit fails, this attempt's uploads are deleted and
 ## Decisions
 
 1. No background upload queue. Photos need a connection at save time, and a failure leaves the user on the saved expense with Retry. A queue that survives an app restart would be a follow-up ticket.
-2. Showing photos on the transaction detail screen is out of scope.
+2. Photos show on both detail views and in the Journal → Photos gallery. The gallery covers the expenses loaded so far, not a server-side "all photos" query. That query would need a new indexed field plus a read-model column and migration, and isn't needed while Load all exists.
 3. Soft-deleting an expense keeps its photo files. Account deletion removes them (the existing `users/{uid}/` purge).
 
 ## Unresolved risks

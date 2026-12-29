@@ -13,7 +13,8 @@ import {
   type AccountActivityFilters,
 } from "@/shared/utils/accountActivityFilters";
 
-export type ExpensesTab = "history" | "income" | "audit" | "data";
+/** SPENDLY-803: `photos` is the receipt photo gallery. */
+export type ExpensesTab = "history" | "income" | "audit" | "data" | "photos";
 export type SubTab = "recurring" | "stats";
 export type LedgerTab =
   | "expenses"

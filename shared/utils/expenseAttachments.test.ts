@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import type { ExpenseAttachment } from "../types/expense";
+import type { Expense, ExpenseAttachment } from "../types/expense";
 import {
   EXPENSE_ATTACHMENT_MAX,
+  collectExpensePhotos,
   expenseAttachmentMeta,
   expenseAttachmentPath,
   isOwnExpenseAttachmentPath,
@@ -134,5 +135,29 @@ describe("remainingAttachmentSlots", () => {
     expect(remainingAttachmentSlots(0, 0)).toBe(5);
     expect(remainingAttachmentSlots(3, 2)).toBe(0);
     expect(remainingAttachmentSlots(4, 3)).toBe(0);
+  });
+});
+
+describe("collectExpensePhotos", () => {
+  const exp = (id: string, date: string, attachments: unknown, extra: Partial<Expense> = {}): Expense =>
+    ({ id, amount: 100, category: "Food", note: "", date, month: date.slice(0, 7), createdAt: null, attachments, ...extra }) as Expense;
+
+  it("lists every photo, newest expense first, keeping each expense's photo order", () => {
+    const items = collectExpensePhotos([
+      exp("e1", "2026-11-02", [att("a1"), att("a2")]),
+      exp("e2", "2026-12-05", [att("b1")], { note: "Dinner" }),
+      exp("e3", "2026-12-01", undefined),
+    ]);
+    expect(items.map((i) => `${i.expenseId}/${i.attachment.id}`)).toEqual(["e2/b1", "e1/a1", "e1/a2"]);
+    expect(items[0]).toMatchObject({ label: "Dinner", amount: 100, month: "2026-12" });
+    expect(items[1].label).toBe("Food");
+  });
+
+  it("leaves out removed expenses and malformed photos", () => {
+    const items = collectExpensePhotos([
+      exp("e1", "2026-12-01", [att("a1")], { deletedAt: "2026-12-02T00:00:00.000Z" }),
+      exp("e2", "2026-12-01", [{ junk: true }, att("b1")]),
+    ]);
+    expect(items.map((i) => i.attachment.id)).toEqual(["b1"]);
   });
 });
