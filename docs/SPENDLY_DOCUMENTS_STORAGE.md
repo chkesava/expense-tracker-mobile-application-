@@ -188,6 +188,30 @@ sweeper, as below).
 
 ---
 
+## Expense receipt photos (SPENDLY-803)
+
+Receipt photos on Add/Edit Expense use the same bucket and Edge Function, at
+`users/{uid}/expenses/{expenseId}/{attachmentId}/receipt.jpg`. The function
+proves ownership by reading `users/{uid}/expenses/{expenseId}` as the caller,
+and accepts only `image/jpeg` for expense paths (the app always normalises to
+JPEG, longest edge 1600 px, quality 0.8). At most 5 photos per expense.
+
+Because ownership is proven by the expense document, a photo can upload only
+after the expense has reached the server. Add saves the expense first, then
+uploads, then writes the photo list alone; a failed photo leaves the expense
+saved and offers Retry (never a second save). Edit uploads first, then saves the
+edit and the final list in one commit, then deletes removed objects; a failed
+edit deletes this attempt's uploads. `attachmentId` is fixed when the photo is
+picked, so a retry overwrites the same object.
+
+**Deploy:** redeploy the function (Step 3) so it accepts expense paths, then the
+Firestore rules (Step 5), which check each entry's shape and that its `path` is
+the caller's photo for that expense. Both before the app release. No bucket
+change. Account deletion already covers these objects (everything under
+`users/{uid}/`). Soft-deleting an expense keeps its photos.
+
+---
+
 ## Moving from the Ganesh project (SPENDLY-616)
 
 Builds before SPENDLY-616 sent files to the `spendly-files` bucket and function

@@ -76,6 +76,7 @@ import {
   SPLIT_OWNED_LEDGER_MESSAGE,
   restoreExpense,
   restoreIncome,
+  setExpenseAttachments,
   softDeleteExpense,
   softDeleteIncome,
   updateExpense,
@@ -214,6 +215,83 @@ describe("updateExpense", () => {
         tags: [],
       })
     ).rejects.toThrow("missing id");
+  });
+});
+
+describe("expense attachments (SPENDLY-803)", () => {
+  const PHOTO = {
+    id: "a1",
+    path: "users/u1/expenses/exp-1/a1/receipt.jpg",
+    mimeType: "image/jpeg" as const,
+    sizeBytes: 1000,
+    width: 800,
+    height: 600,
+    uploadedAtMs: 1,
+  };
+  const EDIT = {
+    amount: 500,
+    category: "Food",
+    subcategory: "Groceries",
+    date: "2026-09-01",
+    month: "2026-09",
+    accountId: "bank-1",
+    note: "Lunch",
+    tags: ["work"],
+  };
+  const withoutAttachments = (list: Write[]) =>
+    list.map((w) => {
+      const { attachments: _drop, ...rest } = w.data;
+      void _drop;
+      return { ...w, data: rest };
+    });
+
+  it("an edit with photos writes exactly the same money ops as one without", async () => {
+    await updateExpense("u1", "exp-1", EDIT);
+    const plain = writes;
+    docs.clear();
+    docs.set("users/u1/expenses/exp-1", { ...EXPENSE });
+    docs.set("users/u1/trips/trip-1", { spentAmount: 5000 });
+    writes = [];
+    await updateExpense("u1", "exp-1", { ...EDIT, attachments: [PHOTO] });
+    expect(withoutAttachments(writes)).toEqual(withoutAttachments(plain));
+    const row = writes.find((w) => w.path === "users/u1/expenses/exp-1");
+    expect(row?.data.attachments).toEqual([PHOTO]);
+    const event = writes.find((w) => w.path.startsWith("users/u1/ledgerEvents/"));
+    expect(JSON.stringify(event?.data)).not.toContain("attachments");
+  });
+
+  it("an edit without `attachments` leaves the stored photos alone", async () => {
+    docs.set("users/u1/expenses/exp-1", { ...EXPENSE, attachments: [PHOTO] });
+    await updateExpense("u1", "exp-1", EDIT);
+    const row = writes.find((w) => w.path === "users/u1/expenses/exp-1");
+    expect(row?.data).not.toHaveProperty("attachments");
+    expect(docs.get("users/u1/expenses/exp-1")?.attachments).toEqual([PHOTO]);
+  });
+
+  it("dedupes a repeated photo id in an edit", async () => {
+    await updateExpense("u1", "exp-1", { ...EDIT, attachments: [PHOTO, { ...PHOTO, sizeBytes: 5 }] });
+    const row = writes.find((w) => w.path === "users/u1/expenses/exp-1");
+    expect(row?.data.attachments).toEqual([PHOTO]);
+  });
+
+  it("setExpenseAttachments writes only the photo list and updatedAt", async () => {
+    const { outcome } = await setExpenseAttachments("u1", "exp-1", [PHOTO, PHOTO]);
+    expect(outcome).toBe("acked");
+    expect(commits).toBe(1);
+    expect(writes).toEqual([
+      {
+        path: "users/u1/expenses/exp-1",
+        kind: "update",
+        data: { attachments: [PHOTO], updatedAt: { __serverTimestamp: true } },
+      },
+    ]);
+  });
+
+  it("setExpenseAttachments refuses a missing or removed expense", async () => {
+    await expect(setExpenseAttachments("u1", "nope", [PHOTO])).rejects.toThrow("Transaction not found");
+    docs.set("users/u1/expenses/exp-1", { ...EXPENSE, deletedAt: "2026-09-02T00:00:00.000Z" });
+    await expect(setExpenseAttachments("u1", "exp-1", [PHOTO])).rejects.toThrow(ALREADY_REMOVED_LEDGER_MESSAGE);
+    expect(commits).toBe(0);
   });
 });
 

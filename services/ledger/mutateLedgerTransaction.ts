@@ -42,6 +42,8 @@ import type {
   LedgerEventKind,
   LedgerEventSnapshot,
 } from "@/shared/types/ledgerEvent";
+import type { ExpenseAttachment } from "@/shared/types/expense";
+import { mergeExpenseAttachments } from "@/shared/utils/expenseAttachments";
 
 import type {
   CreateExpenseInput,
@@ -75,7 +77,14 @@ export class LedgerMutationError extends Error {
 /** The journal kinds this module mutates; payment events are written elsewhere. */
 type JournalEventKind = Exclude<LedgerEventKind, "payment">;
 
-type ExpenseUpdateInput = CreateExpenseInput;
+type ExpenseUpdateInput = CreateExpenseInput & {
+  /**
+   * SPENDLY-803: the full photo list after this edit. Omitted leaves the
+   * stored list untouched; `[]` clears it. Never part of the ledger event or
+   * any balance op — photos are not money.
+   */
+  attachments?: ExpenseAttachment[];
+};
 type IncomeUpdateInput = CreateIncomeInput;
 
 function requireUidAndDb(uid: string): { owner: string; db: Firestore } {
@@ -290,6 +299,9 @@ export async function updateExpense(
             note: afterRow.note,
             tags: afterRow.tags,
             spaceId: afterRow.spaceId,
+            attachments: payload.attachments
+              ? mergeExpenseAttachments(payload.attachments, [])
+              : undefined,
             updatedAt: serverTimestamp(),
           }),
         },
@@ -309,6 +321,40 @@ export async function updateExpense(
       return ops;
     })(),
     { label: "expense" }
+  );
+  return { id: docId, outcome };
+}
+
+/**
+ * SPENDLY-803: replace an expense's photo list and nothing else — no amount,
+ * balance, dashboard, trip or ledger-event op. Used right after a create
+ * (whose photos can only upload once the expense exists) and for an edit that
+ * changed photos but no financial field. The row must exist and be live.
+ */
+export async function setExpenseAttachments(
+  uid: string,
+  id: string,
+  attachments: ExpenseAttachment[]
+): Promise<LedgerWriteResult> {
+  const { owner, db } = requireUidAndDb(uid);
+  const docId = requireDocId(id, "expense");
+  const { ref, data } = await loadRow(db, owner, "expenses", docId);
+  if (!isActiveLedgerRow(data)) {
+    throw new LedgerMutationError(ALREADY_REMOVED_LEDGER_MESSAGE);
+  }
+  const outcome = await commitMutations(
+    owner,
+    [
+      {
+        op: "update",
+        ref,
+        data: {
+          attachments: mergeExpenseAttachments(attachments, []),
+          updatedAt: serverTimestamp(),
+        },
+      },
+    ],
+    { label: "expense-attachments" }
   );
   return { id: docId, outcome };
 }

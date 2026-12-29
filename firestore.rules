@@ -120,6 +120,37 @@ service cloud.firestore {
         return boundedNonNeg(d.amount) && optionalYmd(d, 'date');
       }
 
+      // SPENDLY-803: receipt photo metadata on an expense (the bytes live in
+      // the private spendly-files bucket). At most 5; each entry is exactly
+      // the ExpenseAttachment shape, and its path must be this user's photo
+      // for this expense, so an expense can never point at another object.
+      // Rules can't loop, so the five slots are checked one by one.
+      function expenseAttachmentOk(expenseId, a) {
+        return a is map
+          && a.keys().hasOnly(['id', 'path', 'mimeType', 'sizeBytes', 'width', 'height', 'uploadedAtMs'])
+          && a.keys().hasAll(['id', 'path', 'mimeType', 'sizeBytes', 'width', 'height', 'uploadedAtMs'])
+          && a.id is string && a.id.matches('^[A-Za-z0-9_-]{1,64}$')
+          && a.path is string
+          && a.path == 'users/' + uid + '/expenses/' + expenseId + '/' + a.id + '/receipt.jpg'
+          && a.mimeType == 'image/jpeg'
+          && a.sizeBytes is int && a.sizeBytes > 0 && a.sizeBytes <= 10485760
+          && a.width is int && a.width >= 1 && a.width <= 10000
+          && a.height is int && a.height >= 1 && a.height <= 10000
+          && a.uploadedAtMs is number;
+      }
+
+      function expenseAttachmentsOk(expenseId) {
+        let d = request.resource.data;
+        return !d.keys().hasAny(['attachments'])
+          || (d.attachments is list
+              && d.attachments.size() <= 5
+              && (d.attachments.size() < 1 || expenseAttachmentOk(expenseId, d.attachments[0]))
+              && (d.attachments.size() < 2 || expenseAttachmentOk(expenseId, d.attachments[1]))
+              && (d.attachments.size() < 3 || expenseAttachmentOk(expenseId, d.attachments[2]))
+              && (d.attachments.size() < 4 || expenseAttachmentOk(expenseId, d.attachments[3]))
+              && (d.attachments.size() < 5 || expenseAttachmentOk(expenseId, d.attachments[4])));
+      }
+
       // SPENDLY-794: low-balance alert lead days. Missing or null means "use
       // the user's default"; otherwise a whole number of days, 0-15
       // (LOW_BALANCE_LEAD_DAYS_MAX in shared/utils/lowBalanceAlerts.ts).
@@ -1090,7 +1121,8 @@ service cloud.firestore {
 
       match /expenses/{id} {
         allow read, delete: if isOwner(uid);
-        allow create, update: if isOwner(uid) && personalMoneyWellFormed();
+        allow create, update: if isOwner(uid) && personalMoneyWellFormed()
+          && expenseAttachmentsOk(id);
       }
       match /incomes/{id} {
         allow read, delete: if isOwner(uid);
