@@ -1,7 +1,7 @@
 {
   "product": "expense",
-  "version": "6.1.0",
-  "versionCode": 148,
+  "version": "6.1.1",
+  "versionCode": 149,
   "name": "Spendly",
   "slug": "spendly",
   "scheme": "spendly",
