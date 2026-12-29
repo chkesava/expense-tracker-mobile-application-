@@ -106,6 +106,7 @@
     "test": "vitest run",
     "emulators:local": "node scripts/emulators-local.js",
     "emulators:seed": "node scripts/seed-emulator.js",
+    "emulators:files": "tsx scripts/dev-spendly-files.ts",
     "device:reverse": "adb reverse tcp:8080 tcp:8080 && adb reverse tcp:9099 tcp:9099 && adb reverse tcp:9199 tcp:9199",
     "android:test-build": "node scripts/build-test-apk.js",
     "android:install": "node scripts/install-apk.js",

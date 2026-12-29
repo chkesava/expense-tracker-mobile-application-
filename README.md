@@ -192,6 +192,9 @@ This is the quickest way to try a branch end to end (screens, Firestore writes, 
 EXPO_PUBLIC_FIREBASE_EMULATOR_HOST=127.0.0.1
 # Market functions from scripts/dev-market-api.js
 EXPO_PUBLIC_MARKET_API_URL=http://127.0.0.1:8888
+# Optional: photos and documents (goal photos, expense receipts, account
+# documents) through the local spendly-files stand-in, terminal 5 below.
+EXPO_PUBLIC_SPENDLY_FILES_LOCAL_URL=http://127.0.0.1:8790
 ```
 
 Use `127.0.0.1` in **both** lines. In test mode, `lib/networkGuard.ts` only allows calls to the emulator's own host, so `http://localhost:8888` would be blocked.
@@ -204,6 +207,7 @@ Use `127.0.0.1` in **both** lines. In test mode, `lib/networkGuard.ts` only allo
 | 2 | `npm run emulators:seed` (once, after 1 is up) | Demo user `demo@spendly.test` / `spendly-demo` with accounts, expenses, holdings and goals; safe to rerun (it rebuilds only the demo user) | – |
 | 3 | `npm run build:netlify-fns` then `node scripts/dev-market-api.js` | Market functions (`/api/stock-quotes`, `/api/market-overview`, `/api/screener-universe`, `/api/stock-history`, …) with public Yahoo/NSE data. No Firebase, no secrets | 8888 |
 | 4 | `npx expo start --web --port 8082 --clear` | Expo web for the review | 8082 |
+| 5 | `npm run emulators:files` (optional) | Local `spendly-files` (SPENDLY-803): runs the real Edge Function authorization, checks ownership against the Firestore emulator, and keeps files in `.emulator-data/spendly-files/`. Without it, photo and document features say they aren't available in test builds | 8790 |
 
 Open **http://localhost:8082** and sign in as the demo user. The header shows "Test data, local emulator".
 

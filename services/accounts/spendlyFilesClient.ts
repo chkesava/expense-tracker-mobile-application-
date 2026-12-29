@@ -30,8 +30,12 @@ import { assertNetworkAllowed } from "@/lib/networkGuard";
 
 /** Spendly's Supabase project; null when unconfigured or in a local test build. */
 export function spendlyFilesProject(): { url: string; publishableKey: string } | null {
-  // Test builds never reach Supabase (SPENDLY-175).
-  if (isLocalTestMode()) return null;
+  // Test builds never reach Supabase (SPENDLY-175). They may opt into the
+  // local stand-in on the emulator's host for review (SPENDLY-803).
+  if (isLocalTestMode()) {
+    const local = env.spendlyFilesLocalUrl;
+    return local ? { url: local.replace(/\/+$/, ""), publishableKey: "local-review" } : null;
+  }
   const { url, publishableKey } = env.readModel;
   return url && publishableKey ? { url, publishableKey } : null;
 }
