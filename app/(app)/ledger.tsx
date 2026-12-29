@@ -43,6 +43,7 @@ import { LedgerSectionTabs } from "@/components/ledger/LedgerSectionTabs";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { PageListStateScroll } from "@/components/layout/PageListStateScroll";
 import { PageShell } from "@/components/layout/PageShell";
+import { ReceiptPhotosGallery } from "@/components/expense/ReceiptPhotosGallery";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { useAccounts } from "@/hooks/useAccounts";
@@ -818,7 +819,7 @@ export default function LedgerScreen() {
         <View style={[styles.sectionContainer, isExpenseListTab && { flex: 1 }]}>
           {/* Sub-tab pills */}
           <View style={styles.subTabsRow}>
-            {(["history", "income", "audit", "data"] as const).map((sub) => (
+            {(["history", "income", "audit", "data", "photos"] as const).map((sub) => (
               <Chip
                 key={sub}
                 size="sm"
@@ -1005,6 +1006,9 @@ export default function LedgerScreen() {
               </View>
             </View>
           ) : null}
+
+          {/* SPENDLY-803: every receipt photo on the loaded expenses. */}
+          {expensesTab === "photos" && <ReceiptPhotosGallery />}
 
           {expensesTab === "data" && (
             <JournalReportWorkspace

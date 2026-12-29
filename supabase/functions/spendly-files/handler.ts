@@ -96,20 +96,29 @@ const SAFE_FILE = /^[A-Za-z0-9._-]{1,80}$/;
 
 /**
  * Who a path belongs to, and which Firestore document proves it:
- * an account's documents (SPENDLY-88), a Save Goals image (SPENDLY-614), or a
- * tax document (SPENDLY-298), whose own metadata row is the proof.
+ * an account's documents (SPENDLY-88), a Save Goals image (SPENDLY-614), a
+ * tax document (SPENDLY-298), whose own metadata row is the proof, or an
+ * expense receipt photo (SPENDLY-803).
  */
 export type PathOwner =
   | { uid: string; accountId: string }
   | { uid: string; goalId: string }
-  | { uid: string; taxDocumentId: string };
+  | { uid: string; taxDocumentId: string }
+  | { uid: string; expenseId: string };
 
 /** Goal images are images only — a goal never holds a PDF (SPENDLY-614). */
 export const GOAL_IMAGE_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 /**
+ * Expense receipt photos are always normalised to JPEG on the device before
+ * upload, and firestore.rules only accepts JPEG metadata (SPENDLY-803).
+ */
+export const EXPENSE_ATTACHMENT_MIME_TYPES = ["image/jpeg"];
+
+/**
  * users/{uid}/accounts/{accountId}/{documentId}/{fileName}
  * users/{uid}/goals/{goalId}/{imageId}/{fileName}
+ * users/{uid}/expenses/{expenseId}/{attachmentId}/{fileName}
  * users/{uid}/tax/{taxDocumentId}/{fileName}
  */
 export function ownerForPath(path: unknown): PathOwner | null {
@@ -125,18 +134,22 @@ export function ownerForPath(path: unknown): PathOwner | null {
     return { uid: parts[1], taxDocumentId: parts[3] };
   }
   if (parts.length !== 6) return null;
-  if (parts[0] !== "users" || (parts[2] !== "accounts" && parts[2] !== "goals")) return null;
+  if (parts[0] !== "users") return null;
+  if (parts[2] !== "accounts" && parts[2] !== "goals" && parts[2] !== "expenses") return null;
   if (!SAFE_SEGMENT.test(parts[1] ?? "")) return null;
   if (!SAFE_SEGMENT.test(parts[3] ?? "")) return null;
   if (!SAFE_SEGMENT.test(parts[4] ?? "")) return null;
   if (!SAFE_FILE.test(parts[5] ?? "")) return null;
-  return parts[2] === "goals" ? { uid: parts[1], goalId: parts[3] } : { uid: parts[1], accountId: parts[3] };
+  if (parts[2] === "goals") return { uid: parts[1], goalId: parts[3] };
+  if (parts[2] === "expenses") return { uid: parts[1], expenseId: parts[3] };
+  return { uid: parts[1], accountId: parts[3] };
 }
 
 /** The Firestore document whose readability proves ownership of the path. */
 export function ownerDocumentPath(owner: PathOwner): string {
   if ("goalId" in owner) return `users/${owner.uid}/financialGoals/${owner.goalId}`;
   if ("taxDocumentId" in owner) return `users/${owner.uid}/taxDocuments/${owner.taxDocumentId}`;
+  if ("expenseId" in owner) return `users/${owner.uid}/expenses/${owner.expenseId}`;
   return `users/${owner.uid}/accounts/${owner.accountId}`;
 }
 
@@ -269,6 +282,14 @@ export async function handleSpendlyFiles(req: Request, deps: Deps): Promise<Resp
     const declaredType = typeof body.contentType === "string" ? body.contentType.toLowerCase() : "";
     if (!GOAL_IMAGE_MIME_TYPES.includes(declaredType)) {
       return json({ error: "Only JPEG, PNG or WebP images can be used for a goal." }, 415);
+    }
+  }
+
+  // SPENDLY-803: a receipt photo is a JPEG the app has already normalised.
+  if (operation === "upload" && "expenseId" in owner) {
+    const declaredType = typeof body.contentType === "string" ? body.contentType.toLowerCase() : "";
+    if (!EXPENSE_ATTACHMENT_MIME_TYPES.includes(declaredType)) {
+      return json({ error: "Only JPEG photos can be attached to an expense." }, 415);
     }
   }
 

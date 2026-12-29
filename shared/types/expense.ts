@@ -479,6 +479,21 @@ export interface CategorizationRule {
   createdAt?: unknown;
 }
 
+/**
+ * SPENDLY-803 — one receipt photo on an expense. `id` is generated on the
+ * device when the photo is picked and fixes the storage path, so a retried
+ * upload overwrites the same object instead of adding a second one.
+ */
+export interface ExpenseAttachment {
+  id: string;
+  path: string;
+  mimeType: "image/jpeg";
+  sizeBytes: number;
+  width: number;
+  height: number;
+  uploadedAtMs: number;
+}
+
 export interface Expense {
   id?: string;
   amount: number;
@@ -507,6 +522,8 @@ export interface Expense {
   creditCardBillId?: string;
   /** SPENDLY-106 — archived source document id when present. */
   accountDocumentId?: string;
+  /** SPENDLY-803 — receipt photos; metadata only, the bytes live in spendly-files. */
+  attachments?: ExpenseAttachment[];
   /**
    * Soft-delete (SPENDLY-38). A set value means the row is ignored by
    * balances, lists, trips, and auto-bills but kept for the audit trail.

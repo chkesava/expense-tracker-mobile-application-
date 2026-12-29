@@ -188,6 +188,55 @@ describe("goal images (SPENDLY-614)", () => {
   });
 });
 
+describe("expense receipt photos (SPENDLY-803)", () => {
+  const PHOTO = `users/${OWNER}/expenses/e1/a1/receipt.jpg`;
+  const expenseDeps = () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const match = /documents\/users\/([^/]+)\/expenses\/([^/?]+)/.exec(url);
+      const authorization = (init?.headers as Record<string, string> | undefined)?.Authorization;
+      if (!match || !authorization) return new Response("{}", { status: 404 });
+      const [, uid, expenseId] = match;
+      if (uid !== OWNER || expenseId !== "e1") return new Response("{}", { status: 404 });
+      return new Response(JSON.stringify({ name: `projects/p/databases/(default)/documents/users/${uid}/expenses/${expenseId}` }), { status: 200 });
+    });
+    const { deps } = makeDeps(ONE_ACCOUNT);
+    return { deps: { ...deps, fetch: fetchMock as unknown as typeof fetch }, fetchMock };
+  };
+
+  it("reads the uid and expense out of a receipt photo path", () => {
+    expect(ownerForPath(PHOTO)).toEqual({ uid: OWNER, expenseId: "e1" });
+    expect(ownerForPath(`users/${OWNER}/expenses/e1/receipt.jpg`)).toBeNull();
+    expect(ownerForPath(`users/${OWNER}/expenses/../e1/a1/receipt.jpg`)).toBeNull();
+    expect(ownerForPath(`users/${OWNER}/expenses/e1/a1/b/receipt.jpg`)).toBeNull();
+  });
+
+  it("proves ownership by reading the expense document as the caller", async () => {
+    const { deps, fetchMock } = expenseDeps();
+    const res = await handleSpendlyFiles(request({ operation: "upload", path: PHOTO, contentType: "image/jpeg", declaredSize: 1000 }), deps);
+    expect(res.status).toBe(200);
+    expect(String(fetchMock.mock.calls[0][0])).toContain(`/documents/users/${OWNER}/expenses/e1`);
+  });
+
+  it("refuses another user's expense, a missing expense (not yet synced), and non-JPEG uploads", async () => {
+    const { deps } = expenseDeps();
+    expect((await handleSpendlyFiles(request({ operation: "download", path: `users/${OTHER}/expenses/e1/a1/receipt.jpg` }), deps)).status).toBe(403);
+    expect((await handleSpendlyFiles(request({ operation: "upload", path: `users/${OWNER}/expenses/e2/a1/receipt.jpg`, contentType: "image/jpeg" }), deps)).status).toBe(403);
+    expect((await handleSpendlyFiles(request({ operation: "upload", path: PHOTO, contentType: "application/pdf" }), deps)).status).toBe(415);
+    expect((await handleSpendlyFiles(request({ operation: "upload", path: PHOTO, contentType: "image/png" }), deps)).status).toBe(415);
+    expect((await handleSpendlyFiles(request({ operation: "upload", path: PHOTO }), deps)).status).toBe(415);
+    expect((await handleSpendlyFiles(request({ operation: "upload", path: PHOTO, contentType: "image/jpeg", declaredSize: MAX_UPLOAD_BYTES + 1 }), deps)).status).toBe(413);
+  });
+
+  it("downloads and deletes a photo the caller owns", async () => {
+    const { deps } = expenseDeps();
+    expect((await handleSpendlyFiles(request({ operation: "download", path: PHOTO }), deps)).status).toBe(200);
+    const res = await handleSpendlyFiles(request({ operation: "delete", path: PHOTO }), deps);
+    expect(res.status).toBe(200);
+    expect(deps.storage.remove).toHaveBeenCalledWith([PHOTO]);
+  });
+});
+
 describe("tax documents (SPENDLY-298)", () => {
   const TAX_DOC = `users/${OWNER}/tax/td1/form16.pdf`;
   const taxDeps = () => {

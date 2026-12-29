@@ -69,6 +69,14 @@ export const env = {
    * a `demo-` project on the emulator and never to production Firebase.
    */
   firebaseEmulatorHost: trimEnv(process.env.EXPO_PUBLIC_FIREBASE_EMULATOR_HOST),
+
+  /**
+   * SPENDLY-803: base URL of the local `spendly-files` stand-in
+   * (`scripts/dev-spendly-files.ts`) for reviewing photos and documents on web
+   * against the emulator. Honoured only in local test mode; the network guard
+   * still limits it to the emulator's host.
+   */
+  spendlyFilesLocalUrl: trimEnv(process.env.EXPO_PUBLIC_SPENDLY_FILES_LOCAL_URL),
 } as const;
 
 /** Project the emulator serves. `demo-` projects never exist in Google's cloud. */

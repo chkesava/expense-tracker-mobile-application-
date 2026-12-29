@@ -50,13 +50,26 @@ import { useIncomes } from "@/hooks/useIncomes";
 import { useReceivables } from "@/hooks/useReceivables";
 import { useSpaces } from "@/hooks/useSpaces";
 import { getFirestoreDb } from "@/lib/firebase";
-import { writeSavedMessage } from "@/lib/firestoreWrite";
+import { writeSavedMessage, type WriteOutcome } from "@/lib/firestoreWrite";
 import { toast } from "@/lib/toast";
 import { createExpense, createIncome } from "@/services/ledger/createLedgerTransaction";
 import {
+  setExpenseAttachments,
   updateExpense,
   updateIncome,
 } from "@/services/ledger/mutateLedgerTransaction";
+import {
+  ExpenseAttachmentsSection,
+  type PhotoDraftState,
+} from "@/components/expense/ExpenseAttachmentsSection";
+import {
+  attachPhotosToSavedExpense,
+  expensePhotosAvailable,
+  saveEditedExpensePhotos,
+  type DraftStatus,
+  type ExpensePhotoDraft,
+} from "@/services/ledger/expenseAttachmentStore";
+import { normalizeExpenseAttachments } from "@/shared/utils/expenseAttachments";
 import { useAuth } from "@/providers/AuthProvider";
 import { useCelebration } from "@/providers/CelebrationProvider";
 import { useModals } from "@/providers/ModalProvider";
@@ -70,6 +83,7 @@ import {
 import {
   INCOME_SOURCES,
   type Expense,
+  type ExpenseAttachment,
   type Income,
 } from "@/shared/types/expense";
 import {
@@ -176,6 +190,16 @@ export function ExpenseForm({
   const [showCategoryPickerModal, setShowCategoryPickerModal] = useState(false);
   const [isMagicModalOpen, setIsMagicModalOpen] = useState(false);
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
+  // SPENDLY-803: receipt photos. Saved ones come from the expense; drafts are
+  // picked here and only upload on Save. `photosPending` is set after a create
+  // whose photos didn't all attach: the expense exists, so the form offers
+  // Retry/Done instead of Save (a second Save would be a second expense).
+  const [savedPhotos, setSavedPhotos] = useState<ExpenseAttachment[]>([]);
+  const [removedPhotoIds, setRemovedPhotoIds] = useState<string[]>([]);
+  const [photoDrafts, setPhotoDrafts] = useState<PhotoDraftState[]>([]);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [photosPending, setPhotosPending] = useState<{ expenseId: string } | null>(null);
+  const photosAvailable = useMemo(() => expensePhotosAvailable(), []);
 
   useEffect(() => {
     if (isReceiptScannerOpen) {
@@ -226,6 +250,7 @@ export function ExpenseForm({
       setTags(editingExpense.tags || []);
       setSpaceId(editingExpense.spaceId || "");
       setCategoryTouched(true);
+      setSavedPhotos(normalizeExpenseAttachments(editingExpense.attachments));
     } else if (editingIncome) {
       setType("income");
       setAmount(String(editingIncome.amount || ""));
@@ -249,6 +274,11 @@ export function ExpenseForm({
       setSpaceId("");
       setCategoryTouched(false);
     }
+    if (!editingExpense) setSavedPhotos([]);
+    setRemovedPhotoIds([]);
+    setPhotoDrafts([]);
+    setPhotoError(null);
+    setPhotosPending(null);
   }, [
     editingExpense,
     editingIncome,
@@ -316,11 +346,64 @@ export function ExpenseForm({
           tags,
           spaceId,
         ]);
-  const isEditDirty = editBaseline !== null && editCurrent !== editBaseline;
+  const fieldsDirty = editBaseline !== null && editCurrent !== editBaseline;
+  const photosDirty = photoDrafts.length > 0 || removedPhotoIds.length > 0;
+  const isEditDirty = fieldsDirty || (Boolean(editingExpense) && photosDirty);
 
   useEffect(() => {
     onDirtyChange?.(isEditDirty);
   }, [isEditDirty, onDirtyChange]);
+
+  const setDraftStatus = (id: string, status: DraftStatus, message?: string) =>
+    setPhotoDrafts((list) => list.map((d) => (d.id === id ? { ...d, status, message } : d)));
+
+  const failedDraftCount = photoDrafts.filter((d) => d.status === "failed").length;
+
+  const addPhotoDrafts = (added: ExpensePhotoDraft[]) =>
+    setPhotoDrafts((list) => [...list, ...added]);
+
+  const removePhotoDraft = (id: string) =>
+    setPhotoDrafts((list) => list.filter((d) => d.id !== id));
+
+  const toggleSavedPhoto = (id: string) =>
+    setRemovedPhotoIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
+
+  // After a create: retry only the photos that didn't attach.
+  const retryPendingPhotos = async () => {
+    if (!uid || !photosPending || isSubmittingRef.current) return;
+    const expenseId = photosPending.expenseId;
+    const retry = photoDrafts.filter((d) => d.status !== "done");
+    if (retry.length === 0) {
+      onSuccess?.();
+      return;
+    }
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    setPhotoError(null);
+    try {
+      const result = await attachPhotosToSavedExpense({
+        uid,
+        expenseId,
+        drafts: retry,
+        alreadySaved: savedPhotos,
+        save: (list) => setExpenseAttachments(uid, expenseId, list),
+        onStatus: setDraftStatus,
+      });
+      setSavedPhotos(result.saved);
+      if (result.failed.length === 0) {
+        toast.success("Photos attached");
+        onSuccess?.();
+      } else {
+        setPhotoError(pendingPhotosMessage(result.failed.length, result.failed[0].message));
+      }
+    } catch (err) {
+      logError("expenseForm.retryPhotos", err);
+      setPhotoError(friendlyErrorMessage(err, "Couldn't attach the photos."));
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
 
   // An archived space stays on its existing expenses but is no longer offered.
   const selectableSpaces = useMemo(
@@ -554,16 +637,43 @@ export function ExpenseForm({
           ...(!editingExpense ? { time: nowTimeHm(settings.timezone) } : {}),
         };
 
+        let createdExpenseId: string | null = null;
         if (editingExpense) {
-          const outcome = (
-            await updateExpense(uid, editingExpense.id!.trim(), payload, {
-              lockPastMonths: settings.lockPastMonths,
-              timezone: settings.timezone,
-            })
-          ).outcome;
+          const expenseId = editingExpense.id!.trim();
+          const mutationOptions = {
+            lockPastMonths: settings.lockPastMonths,
+            timezone: settings.timezone,
+          };
+          let outcome: WriteOutcome = "acked";
+          if (!photosDirty) {
+            outcome = (await updateExpense(uid, expenseId, payload, mutationOptions)).outcome;
+          } else {
+            // SPENDLY-803: photos change only with a successful save. A
+            // photos-only edit writes the list alone, with no money ops.
+            setPhotoError(null);
+            try {
+              await saveEditedExpensePhotos({
+                uid,
+                expenseId,
+                saved: savedPhotos,
+                removedIds: removedPhotoIds,
+                drafts: photoDrafts,
+                onStatus: setDraftStatus,
+                commit: async (attachments) => {
+                  outcome = fieldsDirty
+                    ? (await updateExpense(uid, expenseId, { ...payload, attachments }, mutationOptions)).outcome
+                    : (await setExpenseAttachments(uid, expenseId, attachments)).outcome;
+                },
+              });
+            } catch (err) {
+              setPhotoError(friendlyErrorMessage(err, "Couldn't save the photos."));
+              throw err;
+            }
+          }
           toast.success(writeSavedMessage(outcome, "Expense updated"));
         } else {
-          const { outcome } = await createExpense(uid, payload);
+          const { id, outcome } = await createExpense(uid, payload);
+          createdExpenseId = id;
           toast.success(writeSavedMessage(outcome, "Expense logged"));
 
           // Celebrate first expense milestone with subtle confetti & animation
@@ -577,6 +687,27 @@ export function ExpenseForm({
 
         // Store recent category preference
         pushRecentCategoryPair(category, subcategory);
+
+        // SPENDLY-803: photos upload once the expense exists (the storage
+        // broker checks it), then the list is written on its own. A failure
+        // keeps the form open on the saved expense with Retry.
+        if (createdExpenseId && photoDrafts.length > 0) {
+          const expenseId = createdExpenseId;
+          const result = await attachPhotosToSavedExpense({
+            uid,
+            expenseId,
+            drafts: photoDrafts,
+            alreadySaved: [],
+            save: (list) => setExpenseAttachments(uid, expenseId, list),
+            onStatus: setDraftStatus,
+          });
+          setSavedPhotos(result.saved);
+          if (result.failed.length > 0) {
+            setPhotosPending({ expenseId });
+            setPhotoError(pendingPhotosMessage(result.failed.length, result.failed[0].message));
+            return;
+          }
+        }
       } else {
         const payload = {
           amount: numAmount,
@@ -1065,20 +1196,53 @@ export function ExpenseForm({
               </ScrollView>
             </View>
           ) : null}
+
+          {/* Receipt photos (SPENDLY-803) — expenses only */}
+          {type === "expense" ? (
+            <ExpenseAttachmentsSection
+              saved={savedPhotos}
+              removedIds={removedPhotoIds}
+              drafts={photoDrafts}
+              available={photosAvailable}
+              disabled={isSubmitting || photosPending !== null}
+              error={photoError}
+              onAddDrafts={addPhotoDrafts}
+              onRemoveDraft={removePhotoDraft}
+              onToggleSaved={toggleSavedPhoto}
+              onError={setPhotoError}
+            />
+          ) : null}
         </View>
       </Card>
 
       {/* Action Buttons */}
       <View style={{ gap: FORM_SPACING.controlGap, marginTop: FORM_SPACING.footerOffset, marginBottom: space.sm }}>
-        <Button loading={isSubmitting} onPress={handleSubmit}>
-          {editingExpense || editingIncome
-            ? "Update Transaction"
-            : type === "expense"
-              ? "Save Expense"
-              : "Save Income"}
-        </Button>
+        {photosPending ? (
+          <>
+            <Text
+              style={{ fontSize: theme.typography.sm, color: theme.colors.foreground }}
+              accessibilityLiveRegion="polite"
+            >
+              Expense saved. {failedDraftCount || "Some"} photo{failedDraftCount === 1 ? "" : "s"} didn't attach.
+            </Text>
+            <Button loading={isSubmitting} onPress={() => void retryPendingPhotos()}>
+              Retry photos
+            </Button>
+            <Button variant="outline" disabled={isSubmitting} onPress={() => onSuccess?.()}>
+              Done without them
+            </Button>
+          </>
+        ) : (
+          <Button loading={isSubmitting} onPress={handleSubmit}>
+            {editingExpense || editingIncome
+              ? "Update Transaction"
+              : type === "expense"
+                ? "Save Expense"
+                : "Save Income"}
+          </Button>
+        )}
 
-        {onCancel ? (
+        {onCancel && !photosPending ? (
           <Button variant="outline" onPress={onCancel}>
             Cancel
           </Button>
@@ -1210,6 +1374,12 @@ export function ExpenseForm({
       {formBody}
     </ScrollView>
   );
+}
+
+/** SPENDLY-803: what the user sees when a new expense's photos didn't all attach. */
+function pendingPhotosMessage(failed: number, reason: string): string {
+  const what = failed === 1 ? "1 photo didn't attach" : `${failed} photos didn't attach`;
+  return `${what}: ${reason} Your expense is saved. Retry, or finish without ${failed === 1 ? "it" : "them"}.`;
 }
 
 /**

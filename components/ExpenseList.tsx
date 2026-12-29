@@ -29,6 +29,9 @@ import {
 import { Amount } from "@/components/common/Amount";
 import { FinancialAmount } from "@/components/dashboard/FinancialAmount";
 import { signedCurrencyPrefix } from "@/shared/utils/formatCurrency";
+import { ExpensePhotoViewer } from "@/components/expense/ExpensePhotoViewer";
+import { useLedgerState } from "@/hooks/useLedgerState";
+import { normalizeExpenseAttachments } from "@/shared/utils/expenseAttachments";
 import { PageListStateScroll } from "@/components/layout/PageListStateScroll";
 import { usePageListBottomPadding } from "@/components/layout/usePageListBottomPadding";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -164,6 +167,7 @@ export function ExpenseList({
   const { entries } = useAccountEntries();
 
   const [selectedTx, setSelectedTx] = useState<CombinedTransaction | null>(null);
+  const { setLedgerTab, setExpensesTab } = useLedgerState();
   const [swipeCloseSignal, setSwipeCloseSignal] = useState(0);
   const deletingIdsRef = useRef(new Set<string>());
 
@@ -1062,6 +1066,21 @@ export function ExpenseList({
                 </View>
               ) : null}
             </View>
+
+            {/* SPENDLY-803: receipt photos, read-only; edit adds/removes them. */}
+            {selectedTx.kind === "expense" ? (
+              <ExpensePhotoViewer
+                attachments={normalizeExpenseAttachments(selectedTx.data.attachments)}
+                action={{
+                  label: "See all photos",
+                  onPress: () => {
+                    setSelectedTx(null);
+                    setLedgerTab("expenses");
+                    setExpensesTab("photos");
+                  },
+                }}
+              />
+            ) : null}
 
             <JournalRelatedRecords records={selectedRelated} />
 

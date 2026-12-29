@@ -19,6 +19,9 @@ import { EditSubscriptionModal } from "@/components/subscriptions/EditSubscripti
 import { TransactionMoreSheet } from "@/components/transactions/TransactionMoreSheet";
 import { JournalRelatedRecords } from "@/components/ledger/JournalRelatedRecords";
 import { JournalTransactionAudit } from "@/components/ledger/JournalTransactionAudit";
+import { ExpensePhotoViewer } from "@/components/expense/ExpensePhotoViewer";
+import { useLedgerState } from "@/hooks/useLedgerState";
+import { normalizeExpenseAttachments } from "@/shared/utils/expenseAttachments";
 import { usePageListBottomPadding } from "@/components/layout/usePageListBottomPadding";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -110,6 +113,7 @@ export default function TransactionDetailsScreen() {
   const ref = parsed?.ref ?? null;
 
   const router = useRouter();
+  const { setLedgerTab, setExpensesTab } = useLedgerState();
   const insets = useSafeAreaInsets();
   const listPaddingBottom = usePageListBottomPadding();
   const { theme } = useTheme();
@@ -649,6 +653,21 @@ export default function TransactionDetailsScreen() {
               ) : null}
             </View>
           </Card>
+
+          {/* SPENDLY-803: receipt photos on an expense. */}
+          {expense ? (
+            <ExpensePhotoViewer
+              attachments={normalizeExpenseAttachments(expense.attachments)}
+              action={{
+                label: "See all photos",
+                onPress: () => {
+                  setLedgerTab("expenses");
+                  setExpensesTab("photos");
+                  router.push("/ledger?tab=expenses" as Href);
+                },
+              }}
+            />
+          ) : null}
 
           {relatedRecords.length > 0 ? (
             <Card>

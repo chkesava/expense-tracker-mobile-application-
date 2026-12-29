@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   env: {
     supabase: { url: "https://ganesh.supabase.co", publishableKey: "ganesh-key" },
     readModel: { url: "https://spendly.supabase.co", publishableKey: "spendly-key" },
+    spendlyFilesLocalUrl: "",
   },
   testMode: false,
   createClient: vi.fn(),
@@ -30,6 +31,7 @@ const fetchMock = vi.fn();
 beforeEach(() => {
   mocks.testMode = false;
   mocks.env.readModel.url = "https://spendly.supabase.co";
+  mocks.env.spendlyFilesLocalUrl = "";
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
   mocks.createClient.mockReturnValue({
@@ -50,6 +52,13 @@ describe("spendly-files project (SPENDLY-616)", () => {
   it("is unconfigured in a local test build", () => {
     mocks.testMode = true;
     expect(spendlyFilesProject()).toBeNull();
+  });
+
+  it("uses the local review stand-in only in a local test build (SPENDLY-803)", () => {
+    mocks.env.spendlyFilesLocalUrl = "http://127.0.0.1:8790/";
+    expect(spendlyFilesProject()).toEqual({ url: "https://spendly.supabase.co", publishableKey: "spendly-key" });
+    mocks.testMode = true;
+    expect(spendlyFilesProject()).toEqual({ url: "http://127.0.0.1:8790", publishableKey: "local-review" });
   });
 
   it("calls the Edge Function on the read-model project", async () => {
