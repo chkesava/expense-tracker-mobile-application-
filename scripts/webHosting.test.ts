@@ -61,7 +61,7 @@ const NETLIFY_HEADERS_BEFORE = [
   "  X-Content-Type-Options: nosniff",
   "  Strict-Transport-Security: max-age=31536000; includeSubDomains",
   "  X-Robots-Tag: noindex, nofollow",
-  "  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://accounts.google.com https://www.gstatic.com https://www.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://*.googleapis.com https://*.gstatic.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://*.google.com https://*.supabase.co wss://*.supabase.co; frame-src https://accounts.google.com https://*.firebaseapp.com https://*.google.com; form-action 'self' https://accounts.google.com",
+  "  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://accounts.google.com https://www.gstatic.com https://www.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' blob: data: https://*.googleapis.com https://*.gstatic.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://*.google.com https://*.supabase.co wss://*.supabase.co; frame-src https://accounts.google.com https://*.firebaseapp.com https://*.google.com; form-action 'self' https://accounts.google.com",
   "",
 ].join("\n");
 
