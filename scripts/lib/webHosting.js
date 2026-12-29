@@ -49,7 +49,11 @@ const CSP = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  "connect-src 'self' https://*.googleapis.com https://*.gstatic.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://*.google.com https://*.supabase.co wss://*.supabase.co",
+  // SPENDLY-803: blob:/data: let the app read back a photo it just resized
+  // (expo-image-manipulator on web returns a blob: URL) before uploading it;
+  // without them goal photos, receipt photos and documents fail with
+  // "Failed to fetch". Local-only URLs: no new remote origin is allowed.
+  "connect-src 'self' blob: data: https://*.googleapis.com https://*.gstatic.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://*.google.com https://*.supabase.co wss://*.supabase.co",
   "frame-src https://accounts.google.com https://*.firebaseapp.com https://*.google.com",
   "form-action 'self' https://accounts.google.com",
 ].join('; ');
