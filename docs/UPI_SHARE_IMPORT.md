@@ -53,7 +53,7 @@ Only the Expense product (and the combined build) registers the intent filters. 
 
 ## 4. Screenshot OCR (`netlify/functions/upi-receipt-ocr.ts`)
 
-- Gemini `gemini-2.5-flash` through Google's v1 `generateContent`, JSON mode, temperature 0, with the extraction prompt from the feature spec (`shared/utils/upiReceiptOcr.ts`).
+- Gemini `gemini-3.5-flash-lite` through Google's v1 `generateContent`, JSON mode, temperature 0, with the extraction prompt from the feature spec (`shared/utils/upiReceiptOcr.ts`).
 - The caller sends `{ image: base64, mimeType }` with a Firebase ID token. The function verifies the token, validates the input (type, strict base64, size), calls Gemini with the key from `GEMINI_API_KEY`, validates the reply field by field, and returns `{ result }`. 422 when nothing usable, 429 when Gemini rate-limits, 502 when unreachable or malformed, 500 when not configured.
 - No receipt data is logged on the server; the client logs only error categories.
 - Text shares never call Gemini.

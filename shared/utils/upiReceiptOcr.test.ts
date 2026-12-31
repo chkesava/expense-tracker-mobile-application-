@@ -20,8 +20,9 @@ describe("function url and model", () => {
     expect(upiReceiptOcrFunctionUrl("")).toBe("");
   });
 
-  it("uses the same Gemini model as nutrition-ai, so one known-good version is in play", () => {
-    expect(UPI_RECEIPT_OCR_MODEL).toBe(NUTRITION_AI_MODEL);
+  it("names a model Google still serves to new keys (gemini-2.5-flash was retired for them on 2026-12-31)", () => {
+    expect(UPI_RECEIPT_OCR_MODEL).toBe("gemini-3.5-flash-lite");
+    expect(UPI_RECEIPT_OCR_MODEL).not.toBe(NUTRITION_AI_MODEL);
   });
 });
 

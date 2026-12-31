@@ -15,8 +15,13 @@ import { roundMoney } from "./money";
 import type { ImportDirection, ImportedTransaction, ImportStatus, ImportWarning, UpiPaymentApp } from "./upiImport/types";
 import { UPI_PAYMENT_APPS } from "./upiImport/types";
 
-/** Same model nutrition-ai uses, so one quota and one known-good version. */
-export const UPI_RECEIPT_OCR_MODEL = "gemini-2.5-flash";
+/**
+ * Verified against Google's model list on 2026-12-31 (device QA, SPENDLY-809):
+ * `gemini-2.5-flash` (nutrition-ai's model) is "no longer available to new
+ * users" and returns 404; Google recommends this one. It read the sample
+ * receipt correctly in about 4 s, three times faster than gemini-3.5-flash.
+ */
+export const UPI_RECEIPT_OCR_MODEL = "gemini-3.5-flash-lite";
 
 export const UPI_RECEIPT_OCR_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export type UpiReceiptOcrImageType = (typeof UPI_RECEIPT_OCR_IMAGE_TYPES)[number];
@@ -57,7 +62,7 @@ export function buildUpiReceiptOcrPrompt(): string {
     '  "transaction_type": "expense" (money paid out) | "income" (money received) | null,',
     '  "merchant_name": string or null (the counterparty: merchant or person; never a UPI id),',
     '  "upi_id": string or null (the counterparty VPA such as name@bank),',
-    '  "transaction_id": string or null (UPI transaction id, UPI ref no, UTR or RRN; not an order id),',
+    '  "transaction_id": string or null (the UPI-level reference: UPI transaction id, UPI ref no, UTR or RRN. When both a UTR and an app transaction id like T2612... are shown, return the UTR; never an order id),',
     '  "transaction_date": "YYYY-MM-DD" or null,',
     '  "transaction_time": "HH:MM" 24-hour or null,',
     '  "payment_app": "google_pay" | "phonepe" | "paytm" | "bhim" | "amazon_pay" | "whatsapp" | "cred" | "unknown",',

@@ -97,6 +97,16 @@ export const OCR_ERRORS = {
   unreadable: "Couldn't read a transaction from that screenshot.",
 } as const;
 
+/** The error's `status` field from Google's JSON body (e.g. INVALID_ARGUMENT); never the message, which may echo input. */
+async function geminiStatusHint(response: Response): Promise<string> {
+  try {
+    const body = (await response.clone().json()) as { error?: { status?: string; code?: number } };
+    return body.error?.status ?? "";
+  } catch {
+    return "";
+  }
+}
+
 export function createUpiReceiptOcrHandler(ports: UpiReceiptOcrPorts) {
   return async function handle(event: NetlifyEvent): Promise<NetlifyResult> {
     if (event.httpMethod === "OPTIONS") {
@@ -152,10 +162,15 @@ export function createUpiReceiptOcrHandler(ports: UpiReceiptOcrPorts) {
           generationConfig: { temperature: 0, responseMimeType: "application/json" },
         }),
       });
-    } catch {
+    } catch (error) {
+      // Status and transport errors only; never the image or the key.
+      console.warn("upi-receipt-ocr: Gemini unreachable", error instanceof Error ? error.message : String(error));
       return json(502, { error: OCR_ERRORS.unreachable });
     }
 
+    if (!geminiResponse.ok) {
+      console.warn("upi-receipt-ocr: Gemini responded", geminiResponse.status, await geminiStatusHint(geminiResponse));
+    }
     if (geminiResponse.status === 429) {
       return json(429, { error: OCR_ERRORS.rateLimited });
     }

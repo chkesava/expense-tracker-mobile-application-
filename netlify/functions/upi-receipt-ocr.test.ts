@@ -86,7 +86,7 @@ describe("upi-receipt-ocr", () => {
     const result = await createUpiReceiptOcrHandler(p)(post({ image: IMAGE, mimeType: "image/JPEG" }));
     expect(result.statusCode).toBe(200);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent");
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1/models/gemini-3.5-flash-lite:generateContent");
     expect(url).not.toContain("secret-key");
     expect((init.headers as Record<string, string>)["x-goog-api-key"]).toBe("secret-key");
     const body = JSON.parse(String(init.body)) as {
