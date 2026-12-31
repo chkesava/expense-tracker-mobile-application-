@@ -19,6 +19,8 @@ export const BACKUP_FUNCTIONS: Record<string, () => Promise<NetlifyHandlerModule
   "stock-quotes": () => import("../netlify/functions/stock-quotes"),
   "nutrition-ai": () => import("../netlify/functions/nutrition-ai"),
   "readmodel-claims": () => import("../netlify/functions/readmodel-claims"),
+  // SPENDLY-807: same shape as nutrition-ai (auth only, no Firestore Admin).
+  "upi-receipt-ocr": () => import("../netlify/functions/upi-receipt-ocr"),
 };
 
 /** Served by Netlify only. The reason is for the docs and the logs; users see one generic message. */

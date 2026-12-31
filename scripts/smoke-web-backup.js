@@ -31,7 +31,8 @@ const MARKET_PROBES = {
   'market-overview': '',
   'stock-quotes': '?symbols=TCS.NS,INFY.NS',
 };
-const SIGNED_IN_FUNCTIONS = ['nutrition-ai', 'readmodel-claims'];
+// SPENDLY-807: upi-receipt-ocr answers 401 before reading the body, like nutrition-ai.
+const SIGNED_IN_FUNCTIONS = ['nutrition-ai', 'readmodel-claims', 'upi-receipt-ocr'];
 const NETLIFY_ONLY_POST = ['ganesh-summary', 'ganesh-draw', 'epf-cron', 'delete-account', 'readmodel-push', 'fd-interest-recompute'];
 const NETLIFY_ONLY_GET = ['screener-universe'];
 

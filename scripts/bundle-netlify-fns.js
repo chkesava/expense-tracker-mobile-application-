@@ -45,6 +45,8 @@ const FUNCTIONS = (module.exports.FUNCTIONS = [
   // Instant recompute after an FD interest-rate edit, instead of waiting for
   // the next fd-interest-daily run.
   "fd-interest-recompute",
+  // SPENDLY-807: Gemini OCR for a UPI receipt screenshot shared to Spendly.
+  "upi-receipt-ocr",
 ]);
 // scripts/netlifyFunctionsBundled.test.ts fails if a function in
 // netlify/functions/ is missing here: an unlisted function is never deployed.

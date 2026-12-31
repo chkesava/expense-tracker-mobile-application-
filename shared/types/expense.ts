@@ -494,6 +494,19 @@ export interface ExpenseAttachment {
   uploadedAtMs: number;
 }
 
+/** SPENDLY-808: how a row entered the ledger when it was not typed in. */
+export type ImportSource = "upi_share";
+export type ImportMethodKind = "text" | "ocr";
+
+/** The provenance an import stamps on an expense or income. */
+export interface ImportProvenance {
+  importSource: ImportSource;
+  importSourceApp: string;
+  importMethod: ImportMethodKind;
+  upiReferenceId?: string;
+  upiId?: string;
+}
+
 export interface Expense {
   id?: string;
   amount: number;
@@ -522,6 +535,17 @@ export interface Expense {
   creditCardBillId?: string;
   /** SPENDLY-106 — archived source document id when present. */
   accountDocumentId?: string;
+  /**
+   * SPENDLY-808 — "Share to Spendly" provenance. Set only on rows imported
+   * from a shared UPI receipt; absent everywhere else.
+   */
+  importSource?: ImportSource;
+  importSourceApp?: string;
+  importMethod?: ImportMethodKind;
+  /** UPI transaction id / UPI ref / UTR: the duplicate key for imports. */
+  upiReferenceId?: string;
+  /** Counterparty VPA, lower-cased. */
+  upiId?: string;
   /** SPENDLY-803 — receipt photos; metadata only, the bytes live in spendly-files. */
   attachments?: ExpenseAttachment[];
   /**
@@ -545,6 +569,12 @@ export interface Income {
   month: string;
   accountId?: string;
   time?: string;
+  /** SPENDLY-808 — same import provenance as `Expense`. */
+  importSource?: ImportSource;
+  importSourceApp?: string;
+  importMethod?: ImportMethodKind;
+  upiReferenceId?: string;
+  upiId?: string;
   /** Soft-delete (SPENDLY-38). Same meaning as `Expense.deletedAt`. */
   deletedAt?: string;
   deletedBy?: string;

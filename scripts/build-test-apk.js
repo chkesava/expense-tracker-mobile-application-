@@ -80,6 +80,10 @@ function testBuildEnv(host) {
     EXPO_PUBLIC_PRODUCT: 'expense',
     ...(perfMarks ? { EXPO_PUBLIC_PERF_MARKS: perfMarks } : {}),
     [LOCAL_TEST_ENV_KEY]: host,
+    // SPENDLY-809: the test app scans receipt screenshots through the local
+    // OCR dev server (npm run ocr:dev) instead of Netlify. Same host as the
+    // emulator, so lib/networkGuard.ts lets it through.
+    EXPO_PUBLIC_SHARE_URL: `http://${host}:${process.env.OCR_DEV_PORT || 8787}`,
     MYAPP_RELEASE_STORE_PASSWORD: signing.storePassword,
     MYAPP_RELEASE_KEY_PASSWORD: signing.keyPassword,
     MYAPP_RELEASE_KEY_ALIAS: signing.keyAlias,

@@ -26,6 +26,7 @@ import { SetupWizardModal } from "@/components/onboarding/SetupWizardModal";
 import { useAndroidBackHandler } from "@/hooks/useAndroidBackHandler";
 import { useAppShortcutHandler } from "@/hooks/useAppShortcutHandler";
 import { useNavigationStateRestoration } from "@/hooks/useNavigationStateRestoration";
+import { useShareImportHandler } from "@/hooks/useShareImportHandler";
 import { useNotificationTapRouting } from "@/hooks/useNotificationTapRouting";
 import { usePushRegistration } from "@/hooks/usePushRegistration";
 import { useRecurringSync } from "@/hooks/useRecurringSync";
@@ -59,6 +60,9 @@ function AppShellInner() {
   // Capture a home-screen shortcut before restoration so the saved route
   // cannot override Add Expense / Accounts / etc.
   useAppShortcutHandler();
+
+  // SPENDLY-805: a receipt shared from a UPI app, captured before restoration too.
+  useShareImportHandler();
 
   // Route state restoration across sessions, scoped to the signed-in user.
   useNavigationStateRestoration(user?.uid);
@@ -357,6 +361,12 @@ function AppShellInner() {
             />
             <Stack.Screen
               name="transactions/[id]"
+              options={{
+                animation: "slide_from_right",
+              }}
+            />
+            <Stack.Screen
+              name="transactions/import"
               options={{
                 animation: "slide_from_right",
               }}

@@ -48,10 +48,13 @@ The app adds the category list and credit card bills itself on first sign-in, in
 
 To test from a device over Wi-Fi instead of USB, build with `npm run android:test-build -- --host=<your PC's LAN IP>`. Start the emulators listening on that interface (set `"host": "0.0.0.0"` under each emulator in `firebase.json` locally).
 
+## Receipt screenshot OCR in the test app (SPENDLY-809)
+The test APK points `EXPO_PUBLIC_SHARE_URL` at `http://127.0.0.1:8787`, where `npm run ocr:dev` serves the `upi-receipt-ocr` function from this PC (ID tokens verified against the Auth emulator, Gemini key from `GEMINI_API_KEY` in `.env`, never on the phone). `npm run device:reverse` forwards port 8787. Without the dev server running, a screenshot share shows "couldn't reach receipt scanning" with Retry; shared text never needs it.
+
 ## What doesn't work in the test app
 - **Google sign-in:** the test app ID has no OAuth client, so use the demo email and password.
 - **Push notifications:** `google-services.json` has no client for the test app ID.
-- **Features that need other backends:** anything using Netlify functions (account deletion, Ganesh summary and draw, nutrition AI), Supabase file storage, live market prices or OpenFoodFacts. These fail with their normal error or unavailable state, with a `NetworkBlockedInTestMode` error in the logs.
+- **Features that need other backends:** anything using Netlify functions (account deletion, Ganesh summary and draw, nutrition AI; receipt OCR works only through `npm run ocr:dev`), Supabase file storage, live market prices or OpenFoodFacts. These fail with their normal error or unavailable state, with a `NetworkBlockedInTestMode` error in the logs.
 - **In-app update prompt:** it finds no release in the emulator and stays quiet.
 
 ## Why a release can never be a test build
