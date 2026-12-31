@@ -4,6 +4,7 @@ import * as Linking from "expo-linking";
 import { useGlobalSearchParams, usePathname, useRouter } from "expo-router";
 
 import { hasPendingAppShortcut } from "@/lib/pendingAppShortcut";
+import { hasPendingShareImport } from "@/lib/pendingShareImport";
 import {
   isPersistableRoute,
   isRestorableRoute,
@@ -63,7 +64,8 @@ export function useNavigationStateRestoration(uid: string | undefined) {
           savedRoute,
           currentRoute: normalizeStoredRoute(pathnameRef.current),
           openedFromLink,
-          openedFromShortcut: hasPendingAppShortcut(),
+          // SPENDLY-805: a shared receipt is heading to its review screen.
+          openedFromShortcut: hasPendingAppShortcut() || hasPendingShareImport(),
         })
       ) {
         router.replace(savedRoute as never);

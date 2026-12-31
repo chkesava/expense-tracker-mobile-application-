@@ -91,7 +91,14 @@ export function routeWithViewParams(route: string, params: Record<string, string
   return query.length ? `${route}?${query.join("&")}` : route;
 }
 
+/**
+ * Screens whose state lives only in memory: restoring them after a restart
+ * would show an empty page. SPENDLY-805: the shared-receipt review screen.
+ */
+const TRANSIENT_ROUTES = ["/transactions/import"];
+
 export function isRestorableRoute(route: string): boolean {
+  if (TRANSIENT_ROUTES.some((candidate) => route === candidate || route.startsWith(`${candidate}?`))) return false;
   return RESTORABLE_ROUTES.some((candidate) =>
     candidate.endsWith("/") ? route.startsWith(candidate) : route === candidate || route.startsWith(`${candidate}?`)
   );
