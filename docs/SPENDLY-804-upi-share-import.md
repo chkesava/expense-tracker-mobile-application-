@@ -8,8 +8,8 @@ Users share a UPI transaction receipt (text or screenshot) from Google Pay, Phon
 
 | Story | Scope | Branch | State |
 |---|---|---|---|
-| SPENDLY-805 | Android share receiver: Expo module, Sharesheet intent filters, cold/warm start, pending store, handler, landing screen | `feature/SPENDLY-805-share-receiver` | Built, awaiting merge approval |
-| SPENDLY-806 | UPI receipt text parsers and extraction (Google Pay, PhonePe, Paytm, BHIM, generic) | | To Do |
+| SPENDLY-805 | Android share receiver: Expo module, Sharesheet intent filters, cold/warm start, pending store, handler, landing screen | `feature/SPENDLY-805-share-receiver` | Merged into epic (`ec0b7b84`) 2026-12-31 |
+| SPENDLY-806 | UPI receipt text parsers and extraction (Google Pay, PhonePe, Paytm, BHIM, generic) | `feature/SPENDLY-806-upi-text-parsers` | Built, awaiting merge approval |
 | SPENDLY-807 | Gemini receipt OCR: Netlify function + client service | | To Do |
 | SPENDLY-808 | Merchant/category suggestion, duplicate detection, provenance fields | | To Do |
 | SPENDLY-809 | Review Transaction screen, ExpenseForm prefill, save, offline pending import, docs | | To Do |
