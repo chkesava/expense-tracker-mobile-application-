@@ -65,6 +65,7 @@ function backupSite(overrides: Record<string, (event: NetlifyEvent) => Promise<N
     ...Object.fromEntries(Object.keys(smoke.MARKET_PROBES).map((name) => [name, async () => json(200, { success: true })])),
     "nutrition-ai": signedIn,
     "readmodel-claims": signedIn,
+    "upi-receipt-ocr": signedIn,
     ...overrides,
   };
   const worker = createWorker({

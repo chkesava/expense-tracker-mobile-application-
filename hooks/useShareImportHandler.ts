@@ -24,6 +24,7 @@ import {
 } from "@/lib/pendingShareImport";
 import { privacySession } from "@/lib/privacySession";
 import { shareImportHref, shouldHandleShareImports } from "@/lib/shareImportRoute";
+import { loadPersistedShareImport, persistPendingShareImport } from "@/lib/pendingShareImportStorage";
 import { addShareListener, getInitialShare, hasPendingShareSync } from "@/modules/share-receiver";
 import { useAuth } from "@/providers/AuthProvider";
 import { usePrivacyPin } from "@/providers/PrivacyPinProvider";
@@ -41,11 +42,21 @@ function captureInitialShareOnce() {
   capturedInitial = true;
   if (!shouldHandleShareImports(ACTIVE_PRODUCT, Platform.OS)) return;
   // Sync flag first, so route restoration (async) sees the pending share.
-  if (!hasPendingShareSync()) return;
+  if (!hasPendingShareSync()) {
+    // SPENDLY-809: an import that was shared but never saved (offline OCR,
+    // app closed) comes back once, so the receipt is not lost.
+    void loadPersistedShareImport()
+      .then((content) => {
+        if (content) setPendingShareImport({ content, launch: "cold" });
+      })
+      .catch((error) => logWarning("shareImport.restorePersisted", error));
+    return;
+  }
   expectInitialShareImport();
   getInitialShare()
     .then((content) => {
       if (content) {
+        void persistPendingShareImport(content);
         setPendingShareImport({ content, launch: "cold" });
       } else {
         settleInitialShareImport();
@@ -68,6 +79,7 @@ export function useShareImportHandler() {
   useEffect(() => {
     if (!shouldHandleShareImports(ACTIVE_PRODUCT, Platform.OS)) return;
     const subscription = addShareListener((content) => {
+      void persistPendingShareImport(content);
       setPendingShareImport({ content, launch: "warm" });
     });
     return () => {

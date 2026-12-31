@@ -304,6 +304,11 @@ export function detectPaymentApp(text: string): UpiPaymentApp {
   if (/\bbhim\b/i.test(text)) return "bhim";
   if (/\bamazon\s*pay\b|amazonpay|\bapay\b/i.test(text)) return "amazon_pay";
   if (/\bwhatsapp\b/i.test(text)) return "whatsapp";
-  if (/\bcred\b/i.test(text)) return "cred";
+  if (/\bcred\b|cred\.club/i.test(text)) return "cred";
+  if (/super\.money|\bsupermoney\b|\bsuper\s+money\b/i.test(text)) return "super_money";
+  if (/\bnavi\b|navi\.com/i.test(text)) return "navi";
+  if (/\bpop\s*(?:upi|club|pay|app)\b|popclub|\bpop\s*coins?\b/i.test(text)) return "pop";
+  // Last: "slice" is also a bank account name on other apps' receipts ("Debited from slice XXXX5365").
+  if (/\bslice\b/i.test(text)) return "slice";
   return "unknown";
 }

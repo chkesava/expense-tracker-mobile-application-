@@ -9,7 +9,7 @@ share-receiver (image file in cache)
   → services/upiReceiptOcrService.ts
       downscale to ≤1600 px JPEG, base64, Firebase ID token
   → POST {origin}/.netlify/functions/upi-receipt-ocr   (Netlify, and the Cloudflare backup Worker)
-      verify token (firebase-admin/auth) → Gemini generateContent (gemini-2.5-flash, key from GEMINI_API_KEY)
+      verify token (firebase-admin/auth) → Gemini generateContent (gemini-3.5-flash-lite, key from GEMINI_API_KEY)
       → validate JSON → { result }
   → ocrResultToImportedTransaction → the same ImportedTransaction shape the text parser produces
 ```

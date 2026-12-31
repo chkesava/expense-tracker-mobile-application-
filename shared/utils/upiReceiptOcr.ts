@@ -15,8 +15,13 @@ import { roundMoney } from "./money";
 import type { ImportDirection, ImportedTransaction, ImportStatus, ImportWarning, UpiPaymentApp } from "./upiImport/types";
 import { UPI_PAYMENT_APPS } from "./upiImport/types";
 
-/** Same model nutrition-ai uses, so one quota and one known-good version. */
-export const UPI_RECEIPT_OCR_MODEL = "gemini-2.5-flash";
+/**
+ * Verified against Google's model list on 2026-12-31 (device QA, SPENDLY-809):
+ * `gemini-2.5-flash` (nutrition-ai's model) is "no longer available to new
+ * users" and returns 404; Google recommends this one. It read the sample
+ * receipt correctly in about 4 s, three times faster than gemini-3.5-flash.
+ */
+export const UPI_RECEIPT_OCR_MODEL = "gemini-3.5-flash-lite";
 
 export const UPI_RECEIPT_OCR_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export type UpiReceiptOcrImageType = (typeof UPI_RECEIPT_OCR_IMAGE_TYPES)[number];
@@ -57,11 +62,12 @@ export function buildUpiReceiptOcrPrompt(): string {
     '  "transaction_type": "expense" (money paid out) | "income" (money received) | null,',
     '  "merchant_name": string or null (the counterparty: merchant or person; never a UPI id),',
     '  "upi_id": string or null (the counterparty VPA such as name@bank),',
-    '  "transaction_id": string or null (UPI transaction id, UPI ref no, UTR or RRN; not an order id),',
+    '  "transaction_id": string or null (the UPI-level reference: UPI transaction id, UPI ref no, UTR or RRN. When both a UTR and an app transaction id like T2612... are shown, return the UTR; never an order id),',
     '  "transaction_date": "YYYY-MM-DD" or null,',
     '  "transaction_time": "HH:MM" 24-hour or null,',
-    '  "payment_app": "google_pay" | "phonepe" | "paytm" | "bhim" | "amazon_pay" | "whatsapp" | "cred" | "unknown",',
+    '  "payment_app": "google_pay" | "phonepe" | "paytm" | "bhim" | "amazon_pay" | "whatsapp" | "cred" | "slice" | "super_money" | "pop" | "navi" | "unknown",',
     '  "transaction_status": "success" | "failed" | "pending" | "unknown",',
+    '  "paid_from": string or null (the payer side exactly as printed under "Debited from", "Paid by", "From" or "Paid using": bank or app name plus the masked account or card number, e.g. "slice XXXX5365", "HDFC Bank ****1234", "ICICI Credit Card ending 9876"),',
     '  "note": string or null (the sender remark, if printed),',
     '  "confidence": number between 0 and 1',
     "}",
@@ -87,6 +93,7 @@ export interface UpiReceiptOcrRaw {
   transaction_time?: unknown;
   payment_app?: unknown;
   transaction_status?: unknown;
+  paid_from?: unknown;
   note?: unknown;
   confidence?: unknown;
 }
@@ -102,6 +109,8 @@ export interface UpiReceiptOcrResult {
   time: string | null;
   paymentApp: UpiPaymentApp;
   status: ImportStatus;
+  /** "slice XXXX5365" style payer line, for matching the Spendly account. */
+  accountHint: string | null;
   note: string | null;
   confidence: number;
 }
@@ -136,7 +145,7 @@ function cleanStatus(value: unknown): ImportStatus {
 
 function cleanApp(value: unknown): UpiPaymentApp {
   if (typeof value !== "string") return "unknown";
-  const key = value.toLowerCase().replace(/[\s-]+/g, "_");
+  const key = value.toLowerCase().replace(/[\s-]+/g, "_").replace("super.money", "super_money").replace("supermoney", "super_money");
   return (UPI_PAYMENT_APPS as readonly string[]).includes(key) ? (key as UpiPaymentApp) : "unknown";
 }
 
@@ -215,6 +224,7 @@ export function validateUpiReceiptOcrRaw(raw: UpiReceiptOcrRaw): UpiReceiptOcrRe
     time: cleanTime(raw.transaction_time),
     paymentApp: cleanApp(raw.payment_app),
     status: cleanStatus(raw.transaction_status),
+    accountHint: cleanString(raw.paid_from, 80),
     note: cleanString(raw.note, 140),
     confidence: cleanConfidence(raw.confidence),
   };
@@ -248,7 +258,7 @@ export function ocrResultToImportedTransaction(result: UpiReceiptOcrResult, sour
     time: result.time,
     paymentApp: result.paymentApp,
     status: result.status,
-    accountHint: null,
+    accountHint: result.accountHint,
     note: result.note,
     amountCandidates: result.amount === null ? [] : [result.amount],
     confidence: result.confidence,
