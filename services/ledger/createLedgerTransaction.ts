@@ -12,8 +12,11 @@ import { collection, doc, serverTimestamp } from "@/lib/firestore";
 import { commitMutations } from "@/lib/commitMutations";
 import { getFirestoreDb } from "@/lib/firebase";
 import type { WriteOutcome } from "@/lib/firestoreWrite";
+import type { ImportProvenance } from "@/shared/types/expense";
+import { provenanceFields } from "@/shared/utils/upiImport/provenance";
 import { fetchAccountTypes } from "./fetchAccountTypes";
 import { journalBalanceOps } from "./journalBalanceOps";
+
 
 export type CreateExpenseInput = {
   amount: number;
@@ -32,6 +35,8 @@ export type CreateExpenseInput = {
   statementImportFingerprint?: string;
   creditCardBillId?: string;
   accountDocumentId?: string;
+  /** SPENDLY-808: "Share to Spendly" provenance; omitted from the document when unset. */
+  provenance?: ImportProvenance;
 };
 
 export type CreateIncomeInput = {
@@ -41,6 +46,8 @@ export type CreateIncomeInput = {
   month: string;
   accountId: string | null;
   note: string;
+  /** SPENDLY-808: "Share to Spendly" provenance; omitted from the document when unset. */
+  provenance?: ImportProvenance;
   /** HH:mm posting clock when known. */
   time?: string;
 };
@@ -105,6 +112,7 @@ export async function createExpense(
     ...(payload.accountDocumentId
       ? { accountDocumentId: payload.accountDocumentId }
       : {}),
+    ...provenanceFields(payload.provenance),
     createdAt: serverTimestamp(),
   };
   // SPENDLY-491: cache first, so the save never waits on a server round trip.
@@ -152,6 +160,7 @@ export async function createIncome(
     accountId: payload.accountId,
     note: payload.note,
     ...(payload.time ? { time: payload.time } : {}),
+    ...provenanceFields(payload.provenance),
     createdAt: serverTimestamp(),
   };
   // SPENDLY-491: cache first, so the save never waits on a server round trip.
