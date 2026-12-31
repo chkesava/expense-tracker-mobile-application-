@@ -132,7 +132,10 @@ export function scoreAccount(hint: ParsedAccountHint, account: MatchableAccount)
       score += 60;
       reasons.push("last 4 digits match");
     } else {
-      score -= 40;
+      // Different digits: probably another account at the same bank. Keep the
+      // bank match as a lower-ranked candidate so the user sees it first, but
+      // never below the "clear win" line.
+      score -= 20;
     }
   }
   const mine = accountTokens(account);

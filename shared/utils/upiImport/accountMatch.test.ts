@@ -68,3 +68,17 @@ describe("matchAccountForHint", () => {
     expect(matchAccountForHint(null, [accounts[0]]).needsUserChoice).toBe(false);
   });
 });
+
+describe("last four that match no account", () => {
+  it("still lists the same-bank savings account first, but asks", () => {
+    const demo: MatchableAccount[] = [
+      { id: "hdfc-sav", name: "HDFC Savings", last4: "4821", kind: "bank" },
+      { id: "hdfc-cc", name: "HDFC Regalia Credit Card", last4: "9034", kind: "credit" },
+      { id: "icici", name: "ICICI Salary Account", last4: "5521", kind: "bank" },
+    ];
+    const r = matchAccountForHint("HDFC Bank ****1234", demo);
+    expect(r.needsUserChoice).toBe(true);
+    expect(r.accountId).toBeNull();
+    expect(r.candidates.map((c) => c.id)).toEqual(["hdfc-sav"]);
+  });
+});
