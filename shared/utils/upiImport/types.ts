@@ -34,7 +34,9 @@ export type ImportWarning =
   | "no_date"
   | "unknown_direction"
   | "failed_transaction"
-  | "pending_transaction";
+  | "pending_transaction"
+  /** OCR only: the model's confidence is below UPI_RECEIPT_OCR_LOW_CONFIDENCE. */
+  | "low_confidence";
 
 export interface ImportedTransaction {
   /** Positive rupee amount, or null when the receipt states none. */
