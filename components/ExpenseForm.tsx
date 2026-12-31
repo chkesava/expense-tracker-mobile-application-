@@ -85,6 +85,7 @@ import {
   type Expense,
   type ExpenseAttachment,
   type Income,
+  ImportProvenance,
 } from "@/shared/types/expense";
 import {
   getAccountKind,
@@ -126,6 +127,28 @@ export interface ExpenseFormProps {
   initialType?: "expense" | "income";
   /** Edit mode only: fires when the form diverges from (or returns to) the saved row. */
   onDirtyChange?: (dirty: boolean) => void;
+  /**
+   * SPENDLY-809: create mode only. Pre-fills a new transaction (a shared UPI
+   * receipt) and carries its import provenance into the saved row. Pass a
+   * stable object: it takes part in the reset effect's dependencies.
+   */
+  initialValues?: ExpenseFormInitialValues;
+}
+
+export interface ExpenseFormInitialValues {
+  type?: "expense" | "income";
+  amount?: number;
+  /** YYYY-MM-DD */
+  date?: string;
+  /** HH:mm; defaults to the current clock when absent. */
+  time?: string;
+  category?: string;
+  subcategory?: string;
+  source?: string;
+  accountId?: string;
+  note?: string;
+  tags?: string[];
+  provenance?: ImportProvenance;
 }
 
 export function ExpenseForm({
@@ -136,6 +159,7 @@ export function ExpenseForm({
   embedded = false,
   initialType = "expense",
   onDirtyChange,
+  initialValues,
 }: ExpenseFormProps) {
   const { theme } = useTheme();
   const surfaces = useSurfaces();
@@ -262,17 +286,17 @@ export function ExpenseForm({
       setSpaceId("");
       setCategoryTouched(true);
     } else {
-      setType(initialType);
-      setAmount("");
-      setDate(todayDateKey(settings.timezone));
-      setCategory(settings.defaultCategory || DEFAULT_EXPENSE_CATEGORY);
-      setSubcategory(DEFAULT_EXPENSE_SUBCATEGORY);
-      setSource("Salary");
-      setAccountId("");
-      setNote("");
-      setTags([]);
+      setType(initialValues?.type ?? initialType);
+      setAmount(initialValues?.amount ? String(initialValues.amount) : "");
+      setDate(initialValues?.date || todayDateKey(settings.timezone));
+      setCategory(initialValues?.category || settings.defaultCategory || DEFAULT_EXPENSE_CATEGORY);
+      setSubcategory(initialValues?.category ? initialValues.subcategory || "Other" : DEFAULT_EXPENSE_SUBCATEGORY);
+      setSource(initialValues?.source || "Salary");
+      setAccountId(initialValues?.accountId || "");
+      setNote(initialValues?.note || "");
+      setTags(initialValues?.tags || []);
       setSpaceId("");
-      setCategoryTouched(false);
+      setCategoryTouched(Boolean(initialValues?.category));
     }
     if (!editingExpense) setSavedPhotos([]);
     setRemovedPhotoIds([]);
@@ -283,6 +307,7 @@ export function ExpenseForm({
     editingExpense,
     editingIncome,
     initialType,
+    initialValues,
     settings.defaultCategory,
     settings.timezone,
   ]);
@@ -634,7 +659,8 @@ export function ExpenseForm({
           note: note.trim(),
           tags: tags.length > 0 ? tags : [],
           ...(spaceId ? { spaceId } : {}),
-          ...(!editingExpense ? { time: nowTimeHm(settings.timezone) } : {}),
+          ...(!editingExpense ? { time: initialValues?.time || nowTimeHm(settings.timezone) } : {}),
+          ...(!editingExpense && initialValues?.provenance ? { provenance: initialValues.provenance } : {}),
         };
 
         let createdExpenseId: string | null = null;
@@ -716,7 +742,8 @@ export function ExpenseForm({
           month: txMonth,
           accountId: accountId || null,
           note: note.trim(),
-          ...(!editingIncome ? { time: nowTimeHm(settings.timezone) } : {}),
+          ...(!editingIncome ? { time: initialValues?.time || nowTimeHm(settings.timezone) } : {}),
+          ...(!editingIncome && initialValues?.provenance ? { provenance: initialValues.provenance } : {}),
         };
 
         if (editingIncome) {

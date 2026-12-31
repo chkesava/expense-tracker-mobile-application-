@@ -11,8 +11,8 @@ Users share a UPI transaction receipt (text or screenshot) from Google Pay, Phon
 | SPENDLY-805 | Android share receiver: Expo module, Sharesheet intent filters, cold/warm start, pending store, handler, landing screen | `feature/SPENDLY-805-share-receiver` | Merged into epic (`ec0b7b84`) 2026-12-31 |
 | SPENDLY-806 | UPI receipt text parsers and extraction (Google Pay, PhonePe, Paytm, BHIM, generic) | `feature/SPENDLY-806-upi-text-parsers` | Merged into epic (`01d9b164`) 2026-12-31 |
 | SPENDLY-807 | Gemini receipt OCR: Netlify function + client service | `feature/SPENDLY-807-gemini-receipt-ocr` | Merged into epic (`849d1599`) 2026-12-31 |
-| SPENDLY-808 | Merchant/category suggestion, duplicate detection, provenance fields | `feature/SPENDLY-808-import-suggestions-dedup` | Built, awaiting merge approval |
-| SPENDLY-809 | Review Transaction screen, ExpenseForm prefill, save, offline pending import, docs | | To Do |
+| SPENDLY-808 | Merchant/category suggestion, duplicate detection, provenance fields | `feature/SPENDLY-808-import-suggestions-dedup` | Merged into epic (`f081edb4`) 2026-12-31 |
+| SPENDLY-809 | Review Transaction screen, ExpenseForm prefill, save, offline pending import, docs | `feature/SPENDLY-809-review-transaction-screen` | Built, awaiting merge approval |
 
 ## Decisions
 
@@ -24,6 +24,10 @@ Users share a UPI transaction receipt (text or screenshot) from Google Pay, Phon
 - **D6 Duplicates:** the UPI reference id is the strong key, checked on Firestore before the write (read-model rule R4.3a). Amount + date + merchant is a soft warning only. Provenance fields (`importSource`, `importSourceApp`, `importMethod`, `upiReferenceId`, `upiId`) stay in the read-model `doc` jsonb: nothing filters or sorts on them in SQL, so no Supabase migration (R2.2).
 - **D7 Exactly-once delivery:** a consumed share intent is marked with an extra on the native side, so an activity recreated from recents, rotation or a process restart never re-imports the same receipt.
 - **D8 Route:** `/transactions/import?shareId=<id>`; the payload stays in memory (never in the URL). The route pops on Android back (`/transactions/` prefix) and is excluded from route restoration.
+
+## Feature doc
+
+[docs/UPI_SHARE_IMPORT.md](UPI_SHARE_IMPORT.md): architecture, MIME types, parsing, OCR, key configuration, deployment steps, the 12 test scenarios and known limitations.
 
 ## Validation per story
 
