@@ -1,0 +1,13 @@
+{
+  "name": "share-receiver",
+  "version": "0.1.0",
+  "description": "Receives Android Sharesheet content (ACTION_SEND / ACTION_SEND_MULTIPLE) for Share to Spendly (SPENDLY-805).",
+  "main": "index.ts",
+  "keywords": ["expo", "react-native", "share"],
+  "license": "UNLICENSED",
+  "peerDependencies": {
+    "expo": "*",
+    "react": "*",
+    "react-native": "*"
+  }
+}

@@ -13,6 +13,7 @@
     "android.permission.REQUEST_INSTALL_PACKAGES"
   ],
   "extraPlugins": [
+    "./plugins/withShareIntentFilters",
     [
       "expo-quick-actions",
       {
