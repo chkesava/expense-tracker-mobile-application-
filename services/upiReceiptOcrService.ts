@@ -25,6 +25,8 @@ import {
 
 export type UpiReceiptOcrErrorKind =
   | "unsupported"
+  /** This build has no OCR endpoint (never retryable). */
+  | "unavailable"
   | "too_large"
   | "offline"
   | "timeout"
@@ -101,7 +103,7 @@ export async function extractTransactionFromImage(file: SharedFile): Promise<Imp
 
   const url = upiReceiptOcrFunctionUrl(getPublicAppOrigin());
   if (!url) {
-    throw new UpiReceiptOcrError("server", "Receipt scanning is not configured in this build.");
+    throw new UpiReceiptOcrError("unavailable", "Receipt scanning is not configured in this build.");
   }
 
   const [{ getFirebaseAuth }] = await Promise.all([import("@/lib/firebase")]);
