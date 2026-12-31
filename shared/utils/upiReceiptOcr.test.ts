@@ -87,6 +87,7 @@ describe("parseUpiReceiptOcrResponse", () => {
       time: null,
       paymentApp: "google_pay",
       status: "success",
+      accountHint: null,
       note: null,
       confidence: 0.96,
     });
@@ -110,6 +111,7 @@ describe("parseUpiReceiptOcrResponse", () => {
       transaction_time: "6:45 pm",
       payment_app: "PhonePe",
       transaction_status: "Payment Failed",
+      paid_from: "slice XXXX5365",
       note: "  Airport  cab ",
       confidence: 87,
     });
@@ -123,6 +125,7 @@ describe("parseUpiReceiptOcrResponse", () => {
       time: "18:45",
       paymentApp: "phonepe",
       status: "failed",
+      accountHint: "slice XXXX5365",
       note: "Airport cab",
       confidence: 0.87,
     });

@@ -169,6 +169,7 @@ function toRaw(result: Record<string, unknown>): UpiReceiptOcrRaw {
     transaction_time: result.time,
     payment_app: result.paymentApp,
     transaction_status: result.status,
+    paid_from: result.accountHint,
     note: result.note,
     confidence: result.confidence,
   };

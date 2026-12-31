@@ -67,6 +67,7 @@ export function buildUpiReceiptOcrPrompt(): string {
     '  "transaction_time": "HH:MM" 24-hour or null,',
     '  "payment_app": "google_pay" | "phonepe" | "paytm" | "bhim" | "amazon_pay" | "whatsapp" | "cred" | "slice" | "super_money" | "pop" | "navi" | "unknown",',
     '  "transaction_status": "success" | "failed" | "pending" | "unknown",',
+    '  "paid_from": string or null (the payer side exactly as printed under "Debited from", "Paid by", "From" or "Paid using": bank or app name plus the masked account or card number, e.g. "slice XXXX5365", "HDFC Bank ****1234", "ICICI Credit Card ending 9876"),',
     '  "note": string or null (the sender remark, if printed),',
     '  "confidence": number between 0 and 1',
     "}",
@@ -92,6 +93,7 @@ export interface UpiReceiptOcrRaw {
   transaction_time?: unknown;
   payment_app?: unknown;
   transaction_status?: unknown;
+  paid_from?: unknown;
   note?: unknown;
   confidence?: unknown;
 }
@@ -107,6 +109,8 @@ export interface UpiReceiptOcrResult {
   time: string | null;
   paymentApp: UpiPaymentApp;
   status: ImportStatus;
+  /** "slice XXXX5365" style payer line, for matching the Spendly account. */
+  accountHint: string | null;
   note: string | null;
   confidence: number;
 }
@@ -220,6 +224,7 @@ export function validateUpiReceiptOcrRaw(raw: UpiReceiptOcrRaw): UpiReceiptOcrRe
     time: cleanTime(raw.transaction_time),
     paymentApp: cleanApp(raw.payment_app),
     status: cleanStatus(raw.transaction_status),
+    accountHint: cleanString(raw.paid_from, 80),
     note: cleanString(raw.note, 140),
     confidence: cleanConfidence(raw.confidence),
   };
@@ -253,7 +258,7 @@ export function ocrResultToImportedTransaction(result: UpiReceiptOcrResult, sour
     time: result.time,
     paymentApp: result.paymentApp,
     status: result.status,
-    accountHint: null,
+    accountHint: result.accountHint,
     note: result.note,
     amountCandidates: result.amount === null ? [] : [result.amount],
     confidence: result.confidence,

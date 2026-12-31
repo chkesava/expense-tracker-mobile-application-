@@ -37,13 +37,16 @@ import {
   buildImportExpenseInput,
   buildImportIncomeInput,
   importNote,
-  matchAccountFromHint,
   PAYMENT_APP_LABELS,
   pickImportSource,
 } from "@/shared/utils/upiImport/review";
 import { canSaveImportedTransaction, extractUpiTransaction, looksLikeUpiReceipt } from "@/shared/utils/upiImport/extract";
 import { hasHardDuplicate, softDuplicates, type DuplicateMatch } from "@/shared/utils/upiImport/duplicates";
 import { suggestForImport } from "@/shared/utils/upiImport/suggest";
+import { matchAccountForHint, type AccountMatchResult } from "@/shared/utils/upiImport/accountMatch";
+import { getAccountKind } from "@/shared/utils/accountKind";
+import { useAccountTypes } from "@/hooks/useAccountTypes";
+import { loadUpiAccountHints, rememberUpiAccountHint, type UpiAccountHintMap } from "@/lib/upiAccountHintMemory";
 import type { ImportedTransaction, ImportWarning } from "@/shared/utils/upiImport/types";
 import { useTheme } from "@/theme/ThemeProvider";
 import { withAlpha } from "@/theme/surfaces";
@@ -90,6 +93,7 @@ export default function ShareImportScreen() {
   const uid = user?.uid;
   const { settings } = useSettings();
   const { accounts } = useAccounts();
+  const { accountTypes } = useAccountTypes();
   const { expenses } = useExpenses();
   const { incomes } = useIncomes();
   const overrides = useMerchantOverridesOnce(true);
@@ -158,6 +162,9 @@ export default function ShareImportScreen() {
   const [amount, setAmount] = useState<number | null>(null);
   const [direction, setDirection] = useState<Direction | null>(null);
   const [accountId, setAccountId] = useState<string>("");
+  const [accountMatch, setAccountMatch] = useState<AccountMatchResult | null>(null);
+  const [hintMemory, setHintMemory] = useState<UpiAccountHintMap | null>(null);
+  const [showAllAccounts, setShowAllAccounts] = useState(false);
   const [allowDuplicate, setAllowDuplicate] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -169,10 +176,50 @@ export default function ShareImportScreen() {
     setAllowDuplicate(false);
   }, [tx]);
 
+  // The user's earlier "this hint means this account" choices, per uid.
   useEffect(() => {
-    if (!tx) return;
-    setAccountId(matchAccountFromHint(tx.accountHint, accounts));
-  }, [tx, accounts]);
+    if (!uid) return;
+    let cancelled = false;
+    loadUpiAccountHints(uid)
+      .then((map) => {
+        if (!cancelled) setHintMemory(map);
+      })
+      .catch(() => {
+        if (!cancelled) setHintMemory({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [uid]);
+
+  const matchableAccounts = useMemo(() => {
+    const typeNames = new Map(accountTypes.map((t) => [t.id, t.name] as const));
+    return accounts.map((a) => ({
+      id: a.id,
+      name: a.name,
+      last4: a.last4,
+      institutionName: a.institutionName,
+      institutionId: a.institutionId,
+      kind: getAccountKind(typeNames.get(a.typeId) || ""),
+    }));
+  }, [accounts, accountTypes]);
+
+  // "Debited from slice XXXX5365" → the Spendly account, or a question.
+  useEffect(() => {
+    if (!tx || hintMemory === null) return;
+    const result = matchAccountForHint(tx.accountHint, matchableAccounts, hintMemory);
+    setAccountMatch(result);
+    setAccountId(result.accountId ?? "");
+    setShowAllAccounts(false);
+  }, [tx, matchableAccounts, hintMemory]);
+
+  const chooseAccount = (id: string) => {
+    setAccountId(id);
+    if (uid && accountMatch?.hint) {
+      void rememberUpiAccountHint(uid, accountMatch.hint.key, id).then(setHintMemory).catch(() => undefined);
+    }
+  };
+  const accountQuestionOpen = Boolean(accountMatch?.needsUserChoice) && !accountId;
 
   const date = tx?.date ?? todayDateKey(settings.timezone);
   const suggestion = useMemo(() => (tx ? suggestForImport({ ...tx, direction: direction ?? tx.direction }, overrides) : null), [tx, direction, overrides]);
@@ -229,6 +276,7 @@ export default function ShareImportScreen() {
     tx?.status !== "failed" &&
     hard.status !== "checking" &&
     !blockedByDuplicate &&
+    !accountQuestionOpen &&
     !saving;
 
   const handleSave = async () => {
@@ -504,6 +552,36 @@ export default function ShareImportScreen() {
             {accountId ? <DetailRow label="Account" value={accounts.find((a) => a.id === accountId)?.name ?? accountId} muted={muted} valueStyle={value} /> : null}
             {tx.note ? <DetailRow label="Remark" value={tx.note} muted={muted} valueStyle={value} /> : null}
             <DetailRow label="Read from" value={tx.method === "ocr" ? "Screenshot" : "Shared text"} muted={muted} valueStyle={value} />
+          </Card>
+        ) : null}
+
+        {!unsupported && accountMatch && (accountMatch.needsUserChoice || accounts.length > 1) ? (
+          <Card title="Paid from" density="compact">
+            <Text style={muted}>
+              {tx.accountHint
+                ? accountQuestionOpen
+                  ? `The receipt says "${tx.accountHint}". Which Spendly account is that?`
+                  : `Receipt: "${tx.accountHint}"`
+                : "The receipt doesn't say which account paid. Choose one."}
+            </Text>
+            <View style={styles.rowWrap}>
+              {(showAllAccounts || accountMatch.candidates.length === 0
+                ? accounts.map((a) => ({ id: a.id, reasons: [] as string[] }))
+                : accountMatch.candidates
+              ).map((candidate) => {
+                const account = accounts.find((a) => a.id === candidate.id);
+                if (!account) return null;
+                return <Chip key={candidate.id} label={account.name} selected={candidate.id === accountId} onPress={() => chooseAccount(candidate.id)} />;
+              })}
+              {!showAllAccounts && accountMatch.candidates.length > 0 && accountMatch.candidates.length < accounts.length ? (
+                <Chip label="Other account…" selected={false} onPress={() => setShowAllAccounts(true)} />
+              ) : null}
+            </View>
+            {accountId && accountMatch.candidates.find((c) => c.id === accountId)?.reasons.length ? (
+              <Text style={[muted, { fontSize: theme.typography.xs, marginTop: 6 }]}>
+                Matched by {accountMatch.candidates.find((c) => c.id === accountId)!.reasons.join(", ")}. Your choice is remembered for this source.
+              </Text>
+            ) : null}
           </Card>
         ) : null}
 

@@ -111,6 +111,7 @@ describe("upi-receipt-ocr", () => {
       time: null,
       paymentApp: "google_pay",
       status: "success",
+      accountHint: null,
       note: null,
       confidence: 0.95,
     });
