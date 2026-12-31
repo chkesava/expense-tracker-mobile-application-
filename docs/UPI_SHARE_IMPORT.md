@@ -98,9 +98,17 @@ Automated: `npm test` covers the parsers, the OCR contract and function (with in
 | 11 | Unsupported content (contact, random note) | "Nothing Spendly can read" / "doesn't look like a UPI receipt" with Add manually |
 | 12 | Incoming payment | direction Received, "Save Income", source Other Income |
 
+## 8a. Testing screenshot OCR in the Spendly Test build
+
+`npm run ocr:dev` serves the function on the laptop (Auth-emulator tokens, Gemini key from `GEMINI_API_KEY` in `.env`); the test APK points `EXPO_PUBLIC_SHARE_URL` at it and `npm run device:reverse` forwards port 8787. See `docs/LOCAL_TEST_MODE.md`.
+
+## 8b. Account matching
+
+The receipt's payer line ("Debited from slice XXXX5365") is matched against the user's accounts by last four digits, fuzzy bank name and product (savings vs credit card). A clear win pre-selects the account; otherwise the **Paid from** card asks, candidates first, and the answer is remembered per source on the device. Storing the last four digits on an account makes the match exact.
+
 ## 9. Known limitations
 
-- **Formats are representative.** The parser fixtures follow the formats these apps have used publicly; they were not yet captured from a device. A format change surfaces as a failing fixture or a missing field on the review screen (never a wrong save without review). Verified on device: _none yet_ — update this line as scenarios 1–3 are run.
+- **Formats are representative.** The parser fixtures follow the formats these apps have used publicly; they were not yet captured from a device. A format change surfaces as a failing fixture or a missing field on the review screen (never a wrong save without review). Verified on device (2026-12-31, Spendly Test): cold/warm text share, cold screenshot share through the local OCR server, PhonePe image+caption share. Still to verify on a release build: real Google Pay / Paytm text, scenarios 5, 7, 10–12, and slice / super.money / CRED / POP / Navi. See `docs/SPENDLY-804-device-qa-2026-12-31.md`.
 - PDF receipts are received but not parsed.
 - OCR needs the internet and the deployed function; the Spendly Test build cannot reach it (emulator-only network).
 - Only the first shared image is read.
