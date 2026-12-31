@@ -144,6 +144,13 @@ describe("payer account hint and app", () => {
     expect(detectPaymentApp("Paid via Paytm")).toBe("paytm");
     expect(detectPaymentApp("BHIM UPI")).toBe("bhim");
     expect(detectPaymentApp("Amazon Pay UPI")).toBe("amazon_pay");
+    expect(detectPaymentApp("Paid via CRED UPI")).toBe("cred");
+    expect(detectPaymentApp("super.money receipt")).toBe("super_money");
+    expect(detectPaymentApp("Paid with Navi UPI")).toBe("navi");
+    expect(detectPaymentApp("POP UPI · earn POPcoins")).toBe("pop");
+    expect(detectPaymentApp("slice UPI payment")).toBe("slice");
+    // A PhonePe receipt paid from a slice account is still PhonePe.
+    expect(detectPaymentApp(["Powered by PhonePe", "Debited from slice XXXX5365"].join(" "))).toBe("phonepe");
     expect(detectPaymentApp("Paid ₹10")).toBe("unknown");
   });
 });

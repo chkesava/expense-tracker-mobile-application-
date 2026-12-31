@@ -65,7 +65,7 @@ export function buildUpiReceiptOcrPrompt(): string {
     '  "transaction_id": string or null (the UPI-level reference: UPI transaction id, UPI ref no, UTR or RRN. When both a UTR and an app transaction id like T2612... are shown, return the UTR; never an order id),',
     '  "transaction_date": "YYYY-MM-DD" or null,',
     '  "transaction_time": "HH:MM" 24-hour or null,',
-    '  "payment_app": "google_pay" | "phonepe" | "paytm" | "bhim" | "amazon_pay" | "whatsapp" | "cred" | "unknown",',
+    '  "payment_app": "google_pay" | "phonepe" | "paytm" | "bhim" | "amazon_pay" | "whatsapp" | "cred" | "slice" | "super_money" | "pop" | "navi" | "unknown",',
     '  "transaction_status": "success" | "failed" | "pending" | "unknown",',
     '  "note": string or null (the sender remark, if printed),',
     '  "confidence": number between 0 and 1',
@@ -141,7 +141,7 @@ function cleanStatus(value: unknown): ImportStatus {
 
 function cleanApp(value: unknown): UpiPaymentApp {
   if (typeof value !== "string") return "unknown";
-  const key = value.toLowerCase().replace(/[\s-]+/g, "_");
+  const key = value.toLowerCase().replace(/[\s-]+/g, "_").replace("super.money", "super_money").replace("supermoney", "super_money");
   return (UPI_PAYMENT_APPS as readonly string[]).includes(key) ? (key as UpiPaymentApp) : "unknown";
 }
 

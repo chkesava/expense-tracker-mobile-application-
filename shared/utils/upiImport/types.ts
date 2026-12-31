@@ -13,6 +13,10 @@ export const UPI_PAYMENT_APPS = [
   "amazon_pay",
   "whatsapp",
   "cred",
+  "slice",
+  "super_money",
+  "pop",
+  "navi",
   "unknown",
 ] as const;
 export type UpiPaymentApp = (typeof UPI_PAYMENT_APPS)[number];

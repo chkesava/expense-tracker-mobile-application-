@@ -20,6 +20,10 @@ export const PAYMENT_APP_LABELS: Record<UpiPaymentApp, string> = {
   amazon_pay: "Amazon Pay",
   whatsapp: "WhatsApp Pay",
   cred: "CRED",
+  slice: "slice",
+  super_money: "super.money",
+  pop: "POP",
+  navi: "Navi",
   unknown: "UPI app",
 };
 
