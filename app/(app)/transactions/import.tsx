@@ -117,7 +117,10 @@ export default function ShareImportScreen() {
     };
   }, [shared, shareId]);
 
-  const source = useMemo(() => (shared ? pickImportSource(shared, looksLikeUpiReceipt) : "none"), [shared]);
+  const source = useMemo(
+    () => (shared ? pickImportSource(shared, looksLikeUpiReceipt, (text) => extractUpiTransaction(text).amount !== null) : "none"),
+    [shared]
+  );
   const imageFile = useMemo(() => shared?.files.find((f) => f.mimeType.toLowerCase().startsWith("image/")) ?? null, [shared]);
 
   const textTx = useMemo<ImportedTransaction | null>(

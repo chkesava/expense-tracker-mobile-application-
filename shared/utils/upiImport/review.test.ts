@@ -18,6 +18,14 @@ describe("pickImportSource", () => {
     expect(pickImportSource({ text: "Hello", files: [] }, looksLikeUpiReceipt)).toBe("text");
     expect(pickImportSource({ text: null, files: [] }, looksLikeUpiReceipt)).toBe("none");
   });
+
+  it("PhonePe: an image with a caption that has no amount reads the image, a real receipt text still wins", () => {
+    const hasAmount = (t: string) => extractUpiTransaction(t).amount !== null;
+    const caption = ["Paid using PhonePe UPI.", "Explore the app now:", "https://phon.pe/download"].join("\n");
+    expect(pickImportSource({ text: caption, files: [{ mimeType: "image/jpeg" }] }, looksLikeUpiReceipt, hasAmount)).toBe("image");
+    expect(pickImportSource({ text: caption, files: [] }, looksLikeUpiReceipt, hasAmount)).toBe("text");
+    expect(pickImportSource({ text: "Paid ₹450 to Swiggy", files: [{ mimeType: "image/jpeg" }] }, looksLikeUpiReceipt, hasAmount)).toBe("text");
+  });
 });
 
 describe("matchAccountFromHint", () => {

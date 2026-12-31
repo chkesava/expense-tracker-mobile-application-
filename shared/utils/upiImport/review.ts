@@ -26,12 +26,20 @@ export const PAYMENT_APP_LABELS: Record<UpiPaymentApp, string> = {
 /** Which part of a share the review screen reads first. */
 export type ImportSourceKind = "text" | "image" | "pdf" | "none";
 
-export function pickImportSource(shared: {
-  text: string | null;
-  files: Array<{ mimeType: string }>;
-}, looksLikeReceipt: (text: string) => boolean): ImportSourceKind {
-  if (shared.text && looksLikeReceipt(shared.text)) return "text";
-  if (shared.files.some((f) => f.mimeType.toLowerCase().startsWith("image/"))) return "image";
+/**
+ * Text wins when it is the receipt itself. PhonePe (device QA 2026-12-31)
+ * shares the receipt as an image with a caption ("Paid using PhonePe UPI.
+ * Explore the app now: https://phon.pe/download") that mentions UPI but holds
+ * no figures, so a caption without an amount yields to the image.
+ */
+export function pickImportSource(
+  shared: { text: string | null; files: Array<{ mimeType: string }> },
+  looksLikeReceipt: (text: string) => boolean,
+  textHasAmount?: (text: string) => boolean,
+): ImportSourceKind {
+  const hasImage = shared.files.some((f) => f.mimeType.toLowerCase().startsWith("image/"));
+  if (shared.text && looksLikeReceipt(shared.text) && (!hasImage || !textHasAmount || textHasAmount(shared.text))) return "text";
+  if (hasImage) return "image";
   if (shared.files.some((f) => f.mimeType.toLowerCase() === "application/pdf")) return "pdf";
   if (shared.text) return "text";
   return "none";
