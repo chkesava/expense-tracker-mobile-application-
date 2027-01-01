@@ -158,7 +158,18 @@ describe("Group Funds rules ↔ builders contract", () => {
   });
 
   it("event kinds, statuses and entry sources match", () => {
-    expect(quoted(fn("groupFundEventKinds")).sort()).toEqual([...GROUP_FUND_EVENT_KINDS].sort());
+    // Phase 6F (docs/GROUP_LOAN_PHASE_6F.md): a brand-new `advance_repayment`
+    // can no longer be created (the organiser-advance mechanic is retired), but
+    // the kind stays in the TS union and in the rules' reversedKind list so a
+    // historical one still reads and can be undone. The guard encodes that one
+    // documented exception instead of pretending the two lists are equal
+    // (docs/GROUP_LOAN_E2E_BUGS.md B9).
+    const retired = new Set<string>(["advance_repayment"]);
+    // Comments in the rules quote kind names too ("'advance_repayment' removed …"); only code counts.
+    const code = (text: string) => text.replace(/\/\/.*$/gm, "");
+    expect(quoted(code(fn("groupFundEventKinds"))).sort()).toEqual(GROUP_FUND_EVENT_KINDS.filter((k) => !retired.has(k)).sort());
+    const reversible = firstList(code(fn("groupFundEventWellFormed")), /d\.get\('reversedKind', ''\) in \[([^\]]*)\]/);
+    expect(reversible.sort()).toEqual(GROUP_FUND_EVENT_KINDS.filter((k) => k !== "reversal").sort());
     expect(fn("groupFundShape")).toContain(`d.status in [${GROUP_FUND_STATUSES.map((s) => `'${s}'`).join(", ")}]`);
     const sources = new Set<string>();
     for (const op of allOps()) {
