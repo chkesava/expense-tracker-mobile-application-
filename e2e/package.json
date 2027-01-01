@@ -1,0 +1,12 @@
+{
+  "name": "spendly-e2e",
+  "private": true,
+  "description": "Playwright end-to-end suites for Spendly (Expo web on the Firebase emulator). Isolated from the app's node_modules on purpose.",
+  "scripts": {
+    "test": "playwright test",
+    "test:group-loan": "playwright test group-loan"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.0"
+  }
+}
