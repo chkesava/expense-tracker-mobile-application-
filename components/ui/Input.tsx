@@ -63,6 +63,11 @@ export function Input({
           // a leading icon (₹) it overran the box and hid a long amount's tail.
           style={[{ fontFamily: theme.fontFamily.regular, minWidth: 0 }, style] as any}
           {...props}
+          // Gluestack's InputField sets `aria-label` itself (default "Input
+          // Field"), which beats the `accessibilityLabel` react-native-web
+          // would map; hand it the caller's label explicitly so the field
+          // is announced by its name (docs/GROUP_LOAN_E2E_BUGS.md B2).
+          {...(props.accessibilityLabel ? { "aria-label": props.accessibilityLabel } : null)}
         />
         {trailingIcon && (
           <GluestackInputSlot className="pr-3">
