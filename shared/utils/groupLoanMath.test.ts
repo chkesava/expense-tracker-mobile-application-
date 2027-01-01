@@ -18,6 +18,7 @@ import {
   projectGroupLoanSchedule,
   rebuildGroupLoanTotals,
   reconcileGroupLoan,
+  solveGroupLoanTenure,
   splitFromInterest,
   validateGroupLoanRepayment,
 } from "./groupLoanMath";
@@ -234,6 +235,71 @@ describe("projectGroupLoanSchedule", () => {
     expect(issues(100.005, 12, 12)).toEqual(["principal_too_precise"]);
     // Less than ₹1 of principal per installment would pay off early.
     expect(issues(119.99, 12, 120)).toEqual(["principal_too_small"]);
+  });
+});
+
+describe("solveGroupLoanTenure", () => {
+  it("round-trips the exact EMI already proven for 100,000 @ 12% / 12 months", () => {
+    // schedule(100_000, 12, 12).installment === 8884.88 (asserted above).
+    const r = solveGroupLoanTenure({ principal: 100_000, annualRatePct: 12, installment: 8884.88 });
+    expect(r).toEqual({ ok: true, tenureMonths: 12 });
+  });
+
+  it("zero interest: a literally fixed ₹333.33/month on ₹1,000 needs a small 4th payment", () => {
+    // 3 × ₹333.33 = ₹999.99 — one paisa short of ₹1,000 (the true EMI is
+    // 333.333…, rounded down). A naive `principal / installment` estimate
+    // reads ≈3.00003 and could be mis-rounded either way; the month-by-month
+    // simulation gets the honest answer: a truly fixed ₹333.33 payment really
+    // does leave one paisa outstanding after 3 months, needing a 4th, tiny
+    // payment to clear it — correct, not a rounding bug.
+    const r = solveGroupLoanTenure({ principal: 1000, annualRatePct: 0, installment: 333.33 });
+    expect(r).toEqual({ ok: true, tenureMonths: 4 });
+    // Paying one paisa more a month clears it in exactly 3, confirming the
+    // function responds the way it should to the rounding, not by accident.
+    expect(solveGroupLoanTenure({ principal: 1000, annualRatePct: 0, installment: 333.34 })).toEqual({ ok: true, tenureMonths: 3 });
+  });
+
+  it("a larger fixed installment pays the same loan off sooner", () => {
+    const r = solveGroupLoanTenure({ principal: 100_000, annualRatePct: 12, installment: 15_000 });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.tenureMonths).toBeLessThan(12);
+    // Confirm it actually clears: feeding the solved tenure back through the
+    // real schedule builder must reach a zero closing balance.
+    const p = schedule(100_000, 12, r.tenureMonths);
+    expect(p.rows[r.tenureMonths - 1].closing).toBe(0);
+  });
+
+  it("refuses an installment that doesn't even cover a month's interest", () => {
+    // 1% monthly on 100,000 is ₹1,000 interest alone.
+    expect(solveGroupLoanTenure({ principal: 100_000, annualRatePct: 12, installment: 1000 })).toEqual({
+      ok: false,
+      issues: ["installment_too_small"],
+    });
+    expect(solveGroupLoanTenure({ principal: 100_000, annualRatePct: 12, installment: 500 })).toEqual({
+      ok: false,
+      issues: ["installment_too_small"],
+    });
+  });
+
+  it("refuses an installment so small it would take longer than the 120-month cap", () => {
+    const r = solveGroupLoanTenure({ principal: 1_000_000, annualRatePct: 12, installment: 10_001 });
+    expect(r).toEqual({ ok: false, issues: ["installment_too_small"] });
+  });
+
+  it("validates principal/rate/installment the same way the rest of this module does", () => {
+    expect(solveGroupLoanTenure({ principal: 0, annualRatePct: 12, installment: 1000 })).toEqual({
+      ok: false,
+      issues: ["principal_not_positive"],
+    });
+    expect(solveGroupLoanTenure({ principal: 1000, annualRatePct: -1, installment: 1000 })).toEqual({
+      ok: false,
+      issues: ["rate_invalid"],
+    });
+    expect(solveGroupLoanTenure({ principal: 1000, annualRatePct: 12, installment: 0 })).toEqual({
+      ok: false,
+      issues: ["amount_not_positive"],
+    });
   });
 });
 

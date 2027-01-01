@@ -76,7 +76,11 @@ export type GroupLoanIssue =
   /** Phase 2.2: the interest-bearing principal must be a valid positive amount. */
   | "interest_bearing_invalid"
   /** Phase 2.2: the interest-bearing principal can't exceed the sanctioned principal. */
-  | "interest_bearing_exceeds_sanctioned";
+  | "interest_bearing_exceeds_sanctioned"
+  /** The target installment doesn't even cover a month's interest, or would take
+   * longer than the maximum tenure to pay off — it can never amortize, or not
+   * within the limit. */
+  | "installment_too_small";
 
 type Result<T> = ({ ok: true } & T) | { ok: false; issues: GroupLoanIssue[] };
 
@@ -275,6 +279,50 @@ export function projectGroupLoanSchedule(input: GroupLoanScheduleInput): Result<
       totalPayment: fromPaise(paymentSum),
     },
   };
+}
+
+/**
+ * The reverse of the usual direction: given a principal, rate and a FIXED
+ * monthly installment the group has actually agreed to pay (rather than a
+ * chosen tenure), find the smallest whole number of months that pays it off.
+ *
+ * Simulated in whole paise, month by month — the same reducing-balance
+ * mechanics `projectGroupLoanSchedule` itself applies (interest on the
+ * opening balance, the rest of the fixed payment reduces principal, the
+ * last month pays off exactly whatever remains even if that's less than a
+ * full installment) — rather than the closed-form EMI formula solved for
+ * `n`, which is numerically sensitive right at a whole-month boundary once
+ * the installment itself is already rounded to the paisa (the exact case
+ * this function is normally called with: a real EMI, rounded, fed back in).
+ *
+ * Refuses an installment that doesn't even cover a month's interest (the
+ * balance would never shrink) or that would still take longer than
+ * `GROUP_LOAN_LIMITS.maxTenureMonths` to clear.
+ */
+export function solveGroupLoanTenure(input: {
+  principal: number;
+  annualRatePct: number;
+  installment: number;
+}): Result<{ tenureMonths: number }> {
+  const issues: GroupLoanIssue[] = [
+    ...amountIssues(input.principal, "principal"),
+    ...validateAnnualRate(input.annualRatePct),
+    ...amountIssues(input.installment, "amount"),
+  ];
+  if (issues.length > 0) return { ok: false, issues: [...new Set(issues)] };
+
+  const r = input.annualRatePct / 12 / 100;
+  const installmentPaise = toPaise(input.installment);
+  let balance = toPaise(input.principal);
+  let months = 0;
+  while (balance > 0 && months < GROUP_LOAN_LIMITS.maxTenureMonths) {
+    const interest = toPaise(fromPaise(balance) * r);
+    if (installmentPaise <= interest) return { ok: false, issues: ["installment_too_small"] };
+    balance -= Math.min(balance, installmentPaise - interest);
+    months += 1;
+  }
+  if (balance > 0) return { ok: false, issues: ["installment_too_small"] };
+  return { ok: true, tenureMonths: Math.max(1, months) };
 }
 
 /**

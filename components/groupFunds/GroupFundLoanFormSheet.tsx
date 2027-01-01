@@ -19,7 +19,7 @@ import { shiftMonthKey, todayDateKey } from "@/shared/utils/dates";
 import { memberOwesIn, validateFundName } from "@/shared/utils/groupFundModel";
 import { groupFundIssueMessage } from "@/shared/utils/groupFundMessages";
 import type { CreateGroupLoanInput } from "@/shared/utils/groupFundWrites";
-import { projectGroupLoan } from "@/shared/utils/groupLoanMath";
+import { projectGroupLoan, solveGroupLoanTenure } from "@/shared/utils/groupLoanMath";
 import { toast } from "@/lib/toast";
 import { useTheme } from "@/theme/ThemeProvider";
 
@@ -55,7 +55,16 @@ export function GroupFundLoanFormSheet({ visible, fund, newLoanId, onClose, onSu
   const [principalPerMember, setPrincipalPerMember] = useState("");
   const [interestBearingPrincipal, setInterestBearingPrincipal] = useState("");
   const [annualRatePct, setAnnualRatePct] = useState("");
+  // Two ways to arrive at the same thing `projectGroupLoan` ultimately needs
+  // — a whole number of months. "months": the organiser already knows the
+  // tenure (the original flow). "installment": the organiser instead knows
+  // the fixed amount the group will actually pay each month (e.g. every
+  // member's known contribution added up) and wants the tenure worked out
+  // for them — `solveGroupLoanTenure` does that, then everything downstream
+  // (the preview, the submitted `CreateGroupLoanInput`) is unchanged.
+  const [tenureMode, setTenureMode] = useState<"months" | "installment">("months");
   const [tenureMonths, setTenureMonths] = useState("");
+  const [targetInstallment, setTargetInstallment] = useState("");
   const [firstPeriod, setFirstPeriod] = useState(currentPeriod());
   const [participantIds, setParticipantIds] = useState<Set<string>>(new Set());
   const [note, setNote] = useState("");
@@ -75,7 +84,9 @@ export function GroupFundLoanFormSheet({ visible, fund, newLoanId, onClose, onSu
     setPrincipalPerMember("");
     setInterestBearingPrincipal("");
     setAnnualRatePct("");
+    setTenureMode("months");
     setTenureMonths("");
+    setTargetInstallment("");
     setFirstPeriod(currentPeriod());
     setNote("");
     // Default to everyone currently eligible; the organiser can deselect.
@@ -100,10 +111,25 @@ export function GroupFundLoanFormSheet({ visible, fund, newLoanId, onClose, onSu
     });
 
   const parsedRate = annualRatePct.trim() ? Number(annualRatePct) : NaN;
-  const parsedTenure = tenureMonths.trim() ? Number(tenureMonths) : NaN;
   const parsedGroupPrincipal = groupPrincipal.trim() ? Number(groupPrincipal) : NaN;
   const parsedPerMember = principalPerMember.trim() ? Number(principalPerMember) : NaN;
   const parsedInterestBearing = interestBearingPrincipal.trim() ? Number(interestBearingPrincipal) : NaN;
+  const parsedTargetInstallment = targetInstallment.trim() ? Number(targetInstallment) : NaN;
+
+  // Only computed in "installment" mode — working out the tenure from a
+  // fixed monthly payment the group has already agreed to, rather than the
+  // other way around. `solveGroupLoanTenure` is the only new calculation
+  // this adds; everything after it (the preview, the submitted terms) is
+  // the exact same `tenureMonths`-based flow as the original "months" mode.
+  const solvedTenure = useMemo(
+    () =>
+      tenureMode === "installment"
+        ? solveGroupLoanTenure({ principal: parsedInterestBearing, annualRatePct: parsedRate, installment: parsedTargetInstallment })
+        : null,
+    [tenureMode, parsedInterestBearing, parsedRate, parsedTargetInstallment]
+  );
+  const parsedTenure =
+    tenureMode === "months" ? (tenureMonths.trim() ? Number(tenureMonths) : NaN) : solvedTenure?.ok ? solvedTenure.tenureMonths : NaN;
 
   // The live preview: the exact same pure projection `buildCreateGroupLoan`
   // runs at save time (shared/utils/groupLoanMath.ts), called with the
@@ -135,6 +161,10 @@ export function GroupFundLoanFormSheet({ visible, fund, newLoanId, onClose, onSu
     }
     if (participantIds.size === 0) {
       toast.error("Select at least one participant.");
+      return;
+    }
+    if (tenureMode === "installment" && solvedTenure && !solvedTenure.ok) {
+      toast.error(groupFundIssueMessage(solvedTenure.issues));
       return;
     }
     if (!preview.ok) {
@@ -232,16 +262,48 @@ export function GroupFundLoanFormSheet({ visible, fund, newLoanId, onClose, onSu
           <Text style={helper}>What the bank actually charges interest on. Not assumed equal to the sanctioned amount.</Text>
         </View>
 
-        <View style={styles.row2}>
-          <View style={[styles.group, styles.flex]}>
-            <Text style={label}>Annual interest rate (%) *</Text>
-            <Input value={annualRatePct} onChangeText={setAnnualRatePct} placeholder="0–36" keyboardType="decimal-pad" accessibilityLabel="Annual interest rate" />
+        <View style={styles.group}>
+          <Text style={label}>Annual interest rate (%) *</Text>
+          <Input value={annualRatePct} onChangeText={setAnnualRatePct} placeholder="0–36" keyboardType="decimal-pad" accessibilityLabel="Annual interest rate" />
+        </View>
+
+        <View style={styles.group}>
+          <Text style={label}>How is tenure set?</Text>
+          <View style={styles.chips}>
+            <Chip label="Fixed number of months" selected={tenureMode === "months"} onPress={() => setTenureMode("months")} />
+            <Chip label="Fixed monthly installment" selected={tenureMode === "installment"} onPress={() => setTenureMode("installment")} />
           </View>
-          <View style={[styles.group, styles.flex]}>
+        </View>
+
+        {tenureMode === "months" ? (
+          <View style={styles.group}>
             <Text style={label}>Tenure (months) *</Text>
             <Input value={tenureMonths} onChangeText={setTenureMonths} placeholder="1–120" keyboardType="number-pad" accessibilityLabel="Tenure in months" />
           </View>
-        </View>
+        ) : (
+          <View style={styles.group}>
+            <Text style={label}>Monthly installment (group total) *</Text>
+            <Input
+              leadingIcon={<CurrencyPrefix />}
+              value={targetInstallment}
+              onChangeText={setTargetInstallment}
+              placeholder="e.g. 42000"
+              keyboardType="decimal-pad"
+              accessibilityLabel="Monthly installment"
+            />
+            <Text style={helper}>
+              What the group will actually pay in, added up across every member — e.g. 7 members × ₹6,000 each = ₹42,000. The tenure below is worked
+              out from this, the principal and the rate; it isn't entered directly.
+            </Text>
+            {solvedTenure?.ok ? (
+              <Text style={[label, { color: theme.colors.primary }]}>≈ {solvedTenure.tenureMonths} months</Text>
+            ) : targetInstallment.trim() ? (
+              <Text style={[helper, { color: theme.colors.destructive }]}>
+                {solvedTenure && !solvedTenure.ok ? groupFundIssueMessage(solvedTenure.issues) : "Enter the principal and rate above to see the tenure."}
+              </Text>
+            ) : null}
+          </View>
+        )}
 
         <View style={styles.group}>
           <Text style={label}>First installment month</Text>

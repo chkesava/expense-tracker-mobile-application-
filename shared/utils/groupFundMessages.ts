@@ -68,6 +68,7 @@ const ISSUE_TEXT: Record<GroupFundIssue, string> = {
   participants_mismatch: "Every participating member must be in the first split.",
   rate_invalid: "Enter an annual interest rate from 0% to 36%.",
   tenure_invalid: "Enter a tenure from 1 to 120 months.",
+  installment_too_small: "That installment doesn't cover a month's interest, or would take more than 120 months to pay off. Enter a larger amount.",
   members_required: "Choose the members sharing the loan.",
   savings_invalid: "Enter a valid savings amount, or leave it empty.",
   approval_required: "Confirm the change to the member split.",
