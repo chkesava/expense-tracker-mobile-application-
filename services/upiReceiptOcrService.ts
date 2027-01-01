@@ -1,7 +1,9 @@
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 
-import { classifyError, logError } from "@/lib/errors";
+import { isLocalTestMode } from "@/lib/env";
+import { classifyError, logError, logWarning } from "@/lib/errors";
 import { fetchWithTimeout, isAbortError } from "@/lib/fetchWithTimeout";
+import { functionOrigins, getFunctionsBackupOrigin, shouldTryNextOrigin } from "@/shared/utils/functionOrigins";
 import type { SharedFile } from "@/modules/share-receiver";
 import { getPublicAppOrigin } from "@/shared/utils/paymentRequestUrl";
 import type { ImportedTransaction } from "@/shared/utils/upiImport/types";
@@ -101,8 +103,12 @@ export async function extractTransactionFromImage(file: SharedFile): Promise<Imp
     throw new UpiReceiptOcrError("unsupported", "Share a screenshot (JPEG, PNG or WebP) of the receipt.");
   }
 
-  const url = upiReceiptOcrFunctionUrl(getPublicAppOrigin());
-  if (!url) {
+  // SPENDLY-810: the share host first, then the Cloudflare backup, which
+  // serves the same function. The test build reaches the emulator only, so
+  // it never tries the backup.
+  const origins = functionOrigins(getPublicAppOrigin(), isLocalTestMode() ? "" : getFunctionsBackupOrigin());
+  const urls = origins.map(upiReceiptOcrFunctionUrl).filter(Boolean);
+  if (urls.length === 0) {
     throw new UpiReceiptOcrError("unavailable", "Receipt scanning is not configured in this build.");
   }
 
@@ -119,27 +125,8 @@ export async function extractTransactionFromImage(file: SharedFile): Promise<Imp
     throw new UpiReceiptOcrError("unsupported", "Couldn't open that image. Share the screenshot again.");
   }
 
-  let response: Response;
-  try {
-    response = await fetchWithTimeout(url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${idToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ image: prepared.base64, mimeType: prepared.mimeType }),
-      timeoutMs: OCR_TIMEOUT_MS,
-    });
-  } catch (error) {
-    if (isAbortError(error)) {
-      throw new UpiReceiptOcrError("timeout", "Receipt scanning took too long. Check your connection and try again.");
-    }
-    if (classifyError(error) === "network") {
-      throw new UpiReceiptOcrError("offline", "You're offline. Connect to the internet to scan this screenshot.");
-    }
-    logError("upiImport.ocr.request", error);
-    throw new UpiReceiptOcrError("server", "Couldn't reach receipt scanning. Try again.");
-  }
+  const body = JSON.stringify({ image: prepared.base64, mimeType: prepared.mimeType });
+  const response = await postToFirstWorkingOrigin(urls, idToken, body);
 
   const payload = (await response.json().catch(() => ({}))) as { error?: string; result?: UpiReceiptOcrRaw | Record<string, unknown> };
   if (!response.ok) {
@@ -154,6 +141,46 @@ export async function extractTransactionFromImage(file: SharedFile): Promise<Imp
   // hand the app a shape it did not expect.
   const result = validateUpiReceiptOcrRaw(toRaw(payload.result as Record<string, unknown>));
   return ocrResultToImportedTransaction(result, file.name || "screenshot");
+}
+
+/**
+ * Posts to each host in turn. A host that is unreachable, times out, lacks
+ * the function (404) or fails on its side (5xx) hands over to the next; the
+ * last host's failure is the one reported. A 4xx about the request is final.
+ */
+async function postToFirstWorkingOrigin(urls: string[], idToken: string, body: string): Promise<Response> {
+  let lastError: UpiReceiptOcrError | null = null;
+  let lastResponse: Response | null = null;
+  for (let i = 0; i < urls.length; i += 1) {
+    const url = urls[i];
+    const isLast = i === urls.length - 1;
+    try {
+      const response = await fetchWithTimeout(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          "Content-Type": "application/json",
+        },
+        body,
+        timeoutMs: OCR_TIMEOUT_MS,
+      });
+      if (!shouldTryNextOrigin({ kind: "response", status: response.status }) || isLast) return response;
+      lastResponse = response;
+      logWarning("upiImport.ocr.fallback", new Error(`OCR host answered ${response.status}; trying the backup host`));
+    } catch (error) {
+      if (isAbortError(error)) {
+        lastError = new UpiReceiptOcrError("timeout", "Receipt scanning took too long. Check your connection and try again.");
+      } else if (classifyError(error) === "network") {
+        lastError = new UpiReceiptOcrError("offline", "You're offline. Connect to the internet to scan this screenshot.");
+      } else {
+        logError("upiImport.ocr.request", error);
+        lastError = new UpiReceiptOcrError("server", "Couldn't reach receipt scanning. Try again.");
+      }
+      if (isLast) throw lastError;
+    }
+  }
+  if (lastResponse) return lastResponse;
+  throw lastError ?? new UpiReceiptOcrError("server", "Couldn't reach receipt scanning. Try again.");
 }
 
 /** The function replies in the app's camelCase shape; map it back to the raw keys the validator reads. */

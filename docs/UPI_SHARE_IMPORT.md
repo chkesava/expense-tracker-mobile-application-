@@ -71,7 +71,7 @@ No new secret is needed for this feature.
 ## 6. Deployment steps
 
 1. Merge the epic to `main`.
-2. **Web deploy** (owner-triggered, Netlify credits): bundles and load-checks `upi-receipt-ocr`, deploys to Netlify; the Cloudflare backup workflow deploys the Worker copy. Until this runs, screenshot imports show "couldn't reach receipt scanning" with Retry; text imports work regardless.
+2. **Web deploy** (owner-triggered, Netlify credits): bundles and load-checks `upi-receipt-ocr`, deploys to Netlify; the Cloudflare backup workflow deploys the Worker copy. SPENDLY-810: the app calls the share host first and falls back once to the backup (`EXPO_PUBLIC_FUNCTIONS_BACKUP_URL`, default `https://spendly-web-backup.pages.dev`) when the host is unreachable, times out, answers 404 or 5xx; so either deploy alone keeps screenshot OCR working. Text imports never need a server.
 3. **Expense release**: `release-expense.yml` runs `expo prebuild` with `EXPO_PUBLIC_PRODUCT=expense`, which adds the Sharesheet filters and compiles `modules/share-receiver`. The APK update mechanism is unchanged.
 4. No Firestore rules deploy, no index deploy, no Supabase migration: `expenses` / `incomes` rules validate amount and date only, the duplicate query is a single-field equality, and the provenance fields stay in the read model's `doc` jsonb.
 
@@ -110,7 +110,7 @@ The receipt's payer line ("Debited from slice XXXX5365") is matched against the 
 
 - **Formats are representative.** The parser fixtures follow the formats these apps have used publicly; they were not yet captured from a device. A format change surfaces as a failing fixture or a missing field on the review screen (never a wrong save without review). Verified on device (2026-12-31, Spendly Test): cold/warm text share, cold screenshot share through the local OCR server, PhonePe image+caption share. Still to verify on a release build: real Google Pay / Paytm text, scenarios 5, 7, 10–12, and slice / super.money / CRED / POP / Navi. See `docs/SPENDLY-804-device-qa-2026-12-31.md`.
 - PDF receipts are received but not parsed.
-- OCR needs the internet and the deployed function; the Spendly Test build cannot reach it (emulator-only network).
+- OCR needs the internet and the deployed function on at least one of the two hosts; the Spendly Test build reaches only the laptop's OCR dev server (emulator-only network, no backup fallback).
 - Only the first shared image is read.
 - "Edit Details" saves through the form and then returns to the previous screen rather than opening the new transaction.
 - No iOS share extension.

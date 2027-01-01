@@ -173,25 +173,27 @@ jobs:
             echo "::error::FIREBASE_SERVICE_ACCOUNT is empty. ganesh-summary cannot write totals and ganesh-draw cannot run the Token Laddu draw without it."
             exit 1
           fi
-          npm install -g netlify-cli@17
+          # SPENDLY-810 (2026-12-31): the two-year-old v17 CLI started failing
+          # against Netlify's API ("Missing required path variable
+          # 'account_id'" on env:set, "Unauthorized: could not retrieve site"
+          # on deploy) with an unchanged, non-expiring token; the account had
+          # moved to Netlify's new team experience. Current major instead.
+          npm install -g netlify-cli@27
           # Deploy from outside the repo (no netlify.toml here) so this site
           # never picks up the OTHER site's root netlify.toml — routing for
           # this deploy comes entirely from dist-web/_redirects + _headers.
-          # netlify-cli v17's `deploy` has no --no-build flag — omitting
-          # --build (the opt-in flag to run a build first) already means
-          # "deploy --dir as-is", which is what we want since GitHub Actions
-          # already built dist-web/ in the previous step.
+          # --no-build: GitHub Actions already built dist-web/ in the previous
+          # step, so deploy --dir as-is.
           cp -R "$GITHUB_WORKSPACE/dist-web" "$RUNNER_TEMP/publish"
           cp -R "$GITHUB_WORKSPACE/netlify/functions-dist" "$RUNNER_TEMP/functions"
           cd "$RUNNER_TEMP"
-          # Runtime env for the function. netlify-cli@17 `env:set` has no --site
-          # flag; it targets the site via NETLIFY_SITE_ID. Do not pass --scope
-          # and --context together: that creates a new var, but Netlify rejects
-          # the combo on an existing one (KAN-36: the UI-set value then blocked
-          # deploy). --secret still needs a non-dev context. If the site already
-          # has the var, keep it and deploy.
+          # Runtime env for the functions, targeted with --site. Do not pass
+          # --scope and --context together: that creates a new var, but Netlify
+          # rejects the combo on an existing one (KAN-36: the UI-set value then
+          # blocked deploy). --secret still needs a non-dev context. If the site
+          # already has the var, keep it and deploy.
           FN_JSON=$(python3 -c 'import json,os; print(json.dumps(json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT"]), separators=(",", ":")))')
-          if ! netlify env:set FIREBASE_SERVICE_ACCOUNT "$FN_JSON" --force --secret --context production; then
+          if ! netlify env:set FIREBASE_SERVICE_ACCOUNT "$FN_JSON" --site "$NETLIFY_SITE_ID" --force --secret --context production; then
             echo "::warning::Could not overwrite FIREBASE_SERVICE_ACCOUNT. Deploying with the value already on the Netlify site."
           fi
           unset FN_JSON
@@ -199,7 +201,7 @@ jobs:
           # fatal if absent -- the rest of the site deploys fine; epf-cron just
           # answers 401 to everything until KAN-78 sets it.
           if [ -n "$EPF_CRON_SECRET" ]; then
-            if ! netlify env:set EPF_CRON_SECRET "$EPF_CRON_SECRET" --force --secret --context production; then
+            if ! netlify env:set EPF_CRON_SECRET "$EPF_CRON_SECRET" --site "$NETLIFY_SITE_ID" --force --secret --context production; then
               echo "::warning::Could not overwrite EPF_CRON_SECRET. Deploying with the value already on the Netlify site."
             fi
           else
@@ -209,14 +211,14 @@ jobs:
           # fall back to the old client secret name until it is rotated off GitHub.
           GEMINI_VALUE="${GEMINI_API_KEY:-$EXPO_PUBLIC_GEMINI_API_KEY}"
           if [ -n "$GEMINI_VALUE" ]; then
-            if ! netlify env:set GEMINI_API_KEY "$GEMINI_VALUE" --force --secret --context production; then
+            if ! netlify env:set GEMINI_API_KEY "$GEMINI_VALUE" --site "$NETLIFY_SITE_ID" --force --secret --context production; then
               echo "::warning::Could not overwrite GEMINI_API_KEY. Deploying with the value already on the Netlify site."
             fi
           else
             echo "::warning::GEMINI_API_KEY is not set. nutrition-ai will return 500 until it is (SPENDLY-24)."
           fi
           unset GEMINI_VALUE
-          netlify deploy --prod \
+          netlify deploy --prod --no-build \
             --dir "$RUNNER_TEMP/publish" \
             --functions "$RUNNER_TEMP/functions" \
             --site "$NETLIFY_SITE_ID" \
