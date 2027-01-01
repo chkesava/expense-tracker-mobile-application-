@@ -147,3 +147,4 @@ groupFundLoans/BAp8voA5XVdbhSXrOPeD  (12-row schedule, status active)
 | 2027-01-01 | `npx tsc -p tsconfig.json --noEmit` (full, includes `e2e/`) | clean (exit 0) |
 | 2027-01-01 | `npm test` (full vitest, 693 files) | 9631 passed; 2 failed: `groupFundModel.rules.contract.test.ts` (B9, pre-existing, now fixed: 6/6) and `scripts/retiredSummaries.test.ts`, a repo scan that hit its 10 s timeout while Playwright and `tsc` ran concurrently — 735 ms and green on its own |
 | 2027-01-01 | Group Funds / Group Loan unit set (`groupFundDocs`, `groupFundModel`, `groupLoanMath`, `groupFundWrites`, `groupLoanWrites`, `groupLoanAccounting`, `groupFundMessages`) | 7 files, 155 tests passed |
+| 2027-01-01 | Firestore rules suite, `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npx vitest run --config vitest.rules.config.ts` (against the running emulator) | 43 files, 774 passed, 1 skipped, exit 0 |
