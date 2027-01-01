@@ -193,7 +193,7 @@ jobs:
           # blocked deploy). --secret still needs a non-dev context. If the site
           # already has the var, keep it and deploy.
           FN_JSON=$(python3 -c 'import json,os; print(json.dumps(json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT"]), separators=(",", ":")))')
-          if ! netlify env:set FIREBASE_SERVICE_ACCOUNT "$FN_JSON" --force --secret --context production; then
+          if ! netlify env:set FIREBASE_SERVICE_ACCOUNT "$FN_JSON" --site "$NETLIFY_SITE_ID" --force --secret --context production; then
             echo "::warning::Could not overwrite FIREBASE_SERVICE_ACCOUNT. Deploying with the value already on the Netlify site."
           fi
           unset FN_JSON
@@ -201,7 +201,7 @@ jobs:
           # fatal if absent -- the rest of the site deploys fine; epf-cron just
           # answers 401 to everything until KAN-78 sets it.
           if [ -n "$EPF_CRON_SECRET" ]; then
-            if ! netlify env:set EPF_CRON_SECRET "$EPF_CRON_SECRET" --force --secret --context production; then
+            if ! netlify env:set EPF_CRON_SECRET "$EPF_CRON_SECRET" --site "$NETLIFY_SITE_ID" --force --secret --context production; then
               echo "::warning::Could not overwrite EPF_CRON_SECRET. Deploying with the value already on the Netlify site."
             fi
           else
@@ -211,7 +211,7 @@ jobs:
           # fall back to the old client secret name until it is rotated off GitHub.
           GEMINI_VALUE="${GEMINI_API_KEY:-$EXPO_PUBLIC_GEMINI_API_KEY}"
           if [ -n "$GEMINI_VALUE" ]; then
-            if ! netlify env:set GEMINI_API_KEY "$GEMINI_VALUE" --force --secret --context production; then
+            if ! netlify env:set GEMINI_API_KEY "$GEMINI_VALUE" --site "$NETLIFY_SITE_ID" --force --secret --context production; then
               echo "::warning::Could not overwrite GEMINI_API_KEY. Deploying with the value already on the Netlify site."
             fi
           else
