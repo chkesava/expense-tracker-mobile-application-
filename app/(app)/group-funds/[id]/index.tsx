@@ -32,6 +32,7 @@ import type { GroupFund, GroupFundEvent } from "@/shared/types/groupFund";
 import { formatDisplayDate } from "@/shared/utils/dateDisplay";
 import { todayDateKey } from "@/shared/utils/dates";
 import { groupFundAccountOptions } from "@/shared/utils/groupFundDocs";
+import { fundLoanLinks } from "@/shared/utils/groupFundModel";
 import { reversedGroupFundEventIds } from "@/shared/utils/groupFundMath";
 import { canReverseGroupFundEvent, describeGroupFundEvent, GROUP_FUND_EVENT_LABELS } from "@/shared/utils/groupFundMessages";
 import { useTheme } from "@/theme/ThemeProvider";
@@ -238,6 +239,7 @@ export default function GroupFundScreen() {
   };
 
   const purposes = fund.purposes.filter((p) => !p.archived || (fund.byPurpose[p.id]?.held ?? 0) !== 0);
+  const pastLoans = fundLoanLinks(fund).filter((link) => !link.active);
 
   return (
     <PageShell>
@@ -332,23 +334,46 @@ export default function GroupFundScreen() {
         </Section>
 
         <Section title="Loan" subtitle={fund.activeLoanId ? "This fund's bank loan" : "No active loan yet"}>
-          {fund.activeLoanId ? (
-            <View style={{ gap: theme.space.sm }}>
-              <Text style={muted}>A loan is set up for this fund.</Text>
-              <Button variant="secondary" onPress={() => router.push(`/group-funds/${fund.id}/loan` as Href)}>
-                View loan
-              </Button>
-            </View>
-          ) : archived ? (
-            <Text style={muted}>Restore this fund to start a loan.</Text>
-          ) : (
-            <View style={{ gap: theme.space.sm }}>
-              <Text style={muted}>Track a bank loan this fund repays together.</Text>
-              <Button variant="primary" onPress={() => setSettingUpLoan(true)}>
-                Start a loan
-              </Button>
-            </View>
-          )}
+          <View style={{ gap: theme.space.sm }}>
+            {fund.activeLoanId ? (
+              <>
+                <Text style={muted}>A loan is set up for this fund.</Text>
+                <Button variant="secondary" onPress={() => router.push(`/group-funds/${fund.id}/loan` as Href)}>
+                  View loan
+                </Button>
+              </>
+            ) : archived ? (
+              <Text style={muted}>Restore this fund to start a loan.</Text>
+            ) : (
+              <>
+                <Text style={muted}>Track a bank loan this fund repays together.</Text>
+                <Button variant="primary" onPress={() => setSettingUpLoan(true)}>
+                  Start a loan
+                </Button>
+              </>
+            )}
+            {/* A closed loan stays reachable: to reopen it, correct a repayment or read its history (E2E B5). */}
+            {pastLoans.length > 0 ? (
+              <View>
+                <MetaLabel>Past loans</MetaLabel>
+                {pastLoans.map((link, i) => (
+                  <Pressable
+                    key={link.loanId}
+                    onPress={() => router.push(`/group-funds/${fund.id}/loan?loan=${link.loanId}` as Href)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${link.name}, closed loan. View`}
+                    style={[styles.line, i < pastLoans.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.border }]}
+                  >
+                    <View style={styles.flex}>
+                      <Text style={[styles.lineTitle, { color: theme.colors.foreground }]}>{link.name}</Text>
+                      <Text style={[styles.lineDetail, muted]}>Closed · tap to view or reopen</Text>
+                    </View>
+                    <Text style={[styles.lineDetail, { color: theme.colors.primary }]}>View</Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+          </View>
         </Section>
 
         <GroupFundAccountsSection fund={fund} allFunds={funds} accounts={accountInfo} currency={currency} />

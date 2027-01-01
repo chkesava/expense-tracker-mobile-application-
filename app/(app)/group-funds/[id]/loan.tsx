@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Landmark } from "lucide-react-native";
@@ -66,7 +66,9 @@ import { useTheme } from "@/theme/ThemeProvider";
  * client, and no disbursement form exists here (still out of scope).
  */
 export default function GroupFundLoanScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  // `loan` names a specific loan (a closed one, from the fund screen's past
+  // loans); without it the fund's active loan is shown.
+  const { id, loan: loanParam } = useLocalSearchParams<{ id: string; loan?: string }>();
   const router = useRouter();
   const { theme } = useTheme();
   const { settings } = useSettings();
@@ -101,7 +103,12 @@ export default function GroupFundLoanScreen() {
   const fund = listed ?? (direct?.id === id ? direct.fund : null);
   const resolvingFund = !listed && !fundsLoading && direct?.id !== id;
 
-  const loanId = fund?.activeLoanId ?? undefined;
+  // Closing a loan clears `fund.activeLoanId`; the screen keeps showing the
+  // loan it was opened on (to reopen it, correct a repayment, read its
+  // history) instead of flipping to "No active loan" (E2E B5).
+  const shownLoanIdRef = useRef<string | undefined>(undefined);
+  const loanId = (typeof loanParam === "string" && loanParam) || fund?.activeLoanId || shownLoanIdRef.current || undefined;
+  if (loanId) shownLoanIdRef.current = loanId;
   const { loan, loading: loanLoading, error: loanError, retry } = useGroupFundLoan(loanId);
 
   const typeNames = useMemo(() => new Map(accountTypes.map((t) => [t.id, t.name])), [accountTypes]);
@@ -123,6 +130,8 @@ export default function GroupFundLoanScreen() {
     [history.events, loanId]
   );
   const reversedIds = useMemo(() => reversedGroupFundEventIds(history.events), [history.events]);
+  // The caption counts repayments; a correction row is not a second repayment (E2E B8).
+  const repaymentCount = useMemo(() => repaymentEvents.filter((e) => e.kind === "payout").length, [repaymentEvents]);
 
   const back = () => (router.canGoBack() ? router.back() : router.replace(`/group-funds/${id}`));
   const header = (title: string) => <PageHeader title={title} icon={<Landmark size={20} color={theme.colors.primary} />} onBack={back} />;
@@ -143,7 +152,7 @@ export default function GroupFundLoanScreen() {
       </PageShell>
     );
   }
-  if (!fund.activeLoanId) {
+  if (!loanId) {
     return (
       <PageShell scrollable={false}>
         {header(fund.name)}
@@ -164,6 +173,14 @@ export default function GroupFundLoanScreen() {
       <PageShell scrollable={false}>
         {header(fund.name)}
         <LoadingState variant="spinner" />
+      </PageShell>
+    );
+  }
+  if (loan.fundId !== fund.id) {
+    return (
+      <PageShell scrollable={false}>
+        {header(fund.name)}
+        <EmptyState title="This loan isn't part of this fund" description="The link may be out of date." />
       </PageShell>
     );
   }
@@ -199,19 +216,28 @@ export default function GroupFundLoanScreen() {
     // stays available either way (`buildLoanRepaymentCorrection` works on a
     // closed loan by design).
     const canUndo = loan.status === "active";
+    // The same confirmation the fund screen's history gives every undo (E2E
+    // B7): money moves back and the account is credited, so never on one tap.
+    const confirmUndo = () =>
+      appDialog.show({
+        title: "Undo this payout?",
+        message: `A correction is added to the history${
+          event.accountEntryIds?.length ? " and the account balance is put back" : ""
+        }. The loan's repaid principal and interest move back too. The original entry is kept.`,
+        buttons: [
+          { text: "Keep it", style: "cancel" },
+          {
+            text: "Undo",
+            style: "destructive",
+            onPress: () =>
+              void (event.advanceAmount && event.advanceAmount > 0
+                ? advanceActions.reverseAdvanceRepayment(fund.id, loan.id, event.id, todayDateKey(), undefined, loan.version)
+                : actions.reverse(fund.id, event, todayDateKey())),
+          },
+        ],
+      });
     appDialog.actionMenu("This repayment", [
-      ...(canUndo
-        ? [
-            {
-              text: "Undo",
-              style: "destructive" as const,
-              onPress: () =>
-                void (event.advanceAmount && event.advanceAmount > 0
-                  ? advanceActions.reverseAdvanceRepayment(fund.id, loan.id, event.id, todayDateKey(), undefined, loan.version)
-                  : actions.reverse(fund.id, event, todayDateKey())),
-            },
-          ]
-        : []),
+      ...(canUndo ? [{ text: "Undo", style: "destructive" as const, onPress: confirmUndo }] : []),
       { text: "Correct details", onPress: () => setRepaymentSheet({ mode: "correct", target: event }) },
     ]);
   };
@@ -362,8 +388,8 @@ export default function GroupFundLoanScreen() {
                  */}
                 <Text style={[muted, styles.scheduleNote]}>
                   {history.hasMore
-                    ? `${repaymentEvents.length} repayment${repaymentEvents.length === 1 ? "" : "s"} found in the ${history.events.length} history entries loaded so far — older entries exist and may include more.`
-                    : `${repaymentEvents.length} repayment${repaymentEvents.length === 1 ? "" : "s"} — this fund's full history has been checked, nothing older remains.`}
+                    ? `${repaymentCount} repayment${repaymentCount === 1 ? "" : "s"} found in the ${history.events.length} history entries loaded so far — older entries exist and may include more.`
+                    : `${repaymentCount} repayment${repaymentCount === 1 ? "" : "s"} — this fund's full history has been checked, nothing older remains.`}
                 </Text>
                 {repaymentEvents.map((event, i) => {
                   const row = describeGroupFundEvent(event, fund, accountName);
@@ -436,7 +462,9 @@ export default function GroupFundLoanScreen() {
           lockPurposeId={loan.purposeId}
           onClose={() => setCollecting(null)}
           onSubmit={(eventId: string, v: GroupFundEventValues) =>
-            actions.addContribution(fund.id, eventId, {
+            // Loan dues, not a plain contribution: the builder needs the loan
+            // (E2E B3 — `addContribution` was refused with `loan_required`).
+            actions.recordLoanDues(fund.id, loan.id, eventId, {
               purposeId: v.purposeId,
               memberId: v.memberId,
               amount: v.amount,

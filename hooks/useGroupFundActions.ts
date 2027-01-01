@@ -211,6 +211,23 @@ export function useGroupFundActions() {
   );
 
   /**
+   * A member's loan dues: an ordinary `contribution` on the loan's repayment
+   * purpose, but `buildContribution` only accepts one for that purpose when
+   * the input names the loan (`loanId`) and the loan itself is passed in
+   * (`loanDuesIssues`: the month must be on the schedule and the member in
+   * that month's allocation). Plain `addContribution` passes neither, so
+   * the Loan screen's "Member dues" rows were refused with `loan_required`
+   * on every submit (docs/GROUP_LOAN_E2E_BUGS.md B3). Same outbox path and
+   * event id rules as `addContribution`; the fund and loan are loaded fresh
+   * from Firestore (R4.3a).
+   */
+  const recordLoanDues = useCallback(
+    (fundId: string, loanId: string, eventId: string, input: Omit<ContributionInput, "loanId">) =>
+      runLoan("loanDues", "Contribution recorded", (ctx, fund, loan) => buildContribution(ctx, fund, { ...input, loanId }, loan), fundId, loanId, eventId),
+    [runLoan]
+  );
+
+  /**
    * Group Loan Phase 4C: the bank's actual disbursement (once per loan;
    * `buildLoanDisbursement` itself refuses a second one — `loan_already_disbursed`
    * — and refuses a loan that isn't this fund's active one — `activeLoanIssues`).
@@ -344,6 +361,19 @@ export function useGroupFundActions() {
         return false;
       }
       // Derived ids (rev_<id>): a second attempt from any device is refused, never doubled.
+      // A loan event (a bank repayment, a disbursement) moves the loan's totals
+      // back too, so `buildReversal` needs the loan itself; without it the undo
+      // was refused with `loan_unknown` (docs/GROUP_LOAN_E2E_BUGS.md B6).
+      if (target.loanId) {
+        return runLoan(
+          "reverse",
+          "Entry undone",
+          (ctx, fund, loan) => buildReversal(ctx, fund, { target, knownEvents, date, note, loan }),
+          fundId,
+          target.loanId,
+          newEventId()
+        );
+      }
       return run(
         "reverse",
         "Entry undone",
@@ -352,7 +382,7 @@ export function useGroupFundActions() {
         newEventId()
       );
     },
-    [uid, run, newEventId]
+    [uid, run, runLoan, newEventId]
   );
 
   /** What a member has already paid toward a purpose for a month, or null if it can't be checked. */
@@ -387,6 +417,7 @@ export function useGroupFundActions() {
     recordBackfill,
     reverse,
     createLoan,
+    recordLoanDues,
     disburseLoan,
     recordLoanRepayment,
     changeLoanAllocation,

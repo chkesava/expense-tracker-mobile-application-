@@ -237,6 +237,30 @@ export function purposeLoanRole(purpose: Pick<GroupFundPurpose, "loanId" | "loan
   return purpose.loanRole ?? "repayment";
 }
 
+export type GroupFundLoanLink = {
+  loanId: string;
+  /** The loan's name: its repayment purpose's name (the loan writes them equal). */
+  name: string;
+  active: boolean;
+};
+
+/**
+ * Every loan this fund has had, from its own purposes: a loan's purposes keep
+ * `loanId` for good (closing only archives them), so no extra read is needed
+ * to list a closed loan and open it again (E2E B5). The active loan comes
+ * first, then past loans in the order their purposes were added. Only the
+ * repayment purpose names the loan; its proceeds purpose is skipped.
+ */
+export function fundLoanLinks(fund: Pick<GroupFund, "purposes" | "activeLoanId">): GroupFundLoanLink[] {
+  const links: GroupFundLoanLink[] = [];
+  for (const p of fund.purposes) {
+    if (!p.loanId || purposeLoanRole(p) !== "repayment") continue;
+    if (links.some((l) => l.loanId === p.loanId)) continue;
+    links.push({ loanId: p.loanId, name: p.name, active: p.loanId === fund.activeLoanId });
+  }
+  return links.sort((a, b) => Number(b.active) - Number(a.active));
+}
+
 export function groupFundStatus(fund: Pick<GroupFund, "status">): GroupFundStatus {
   return fund.status ?? "active";
 }

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { GROUP_FUND_LIMITS } from "../types/groupFund";
 import {
   cleanGroupFundText,
+  fundLoanLinks,
   isGroupFundEventKind,
   isSafeKey,
   parseGroupFundAmount,
@@ -74,5 +75,25 @@ describe("groupFundModel", () => {
   it("guards event kinds", () => {
     expect(isGroupFundEventKind("contribution")).toBe(true);
     expect(isGroupFundEventKind("expense")).toBe(false);
+  });
+
+  it("lists a fund's loans from its purposes, active first, closed ones included (E2E B5)", () => {
+    const purposes = [
+      purpose("p1", "Savings"),
+      purpose("old", "Old loan", { loanId: "L1", archived: true }),
+      purpose("oldp", "Old loan proceeds", { loanId: "L1", loanRole: "proceeds", archived: true }),
+      purpose("cur", "SBI Loan", { loanId: "L2" }),
+      purpose("curp", "SBI Loan proceeds", { loanId: "L2", loanRole: "proceeds" }),
+    ];
+    expect(fundLoanLinks({ purposes, activeLoanId: "L2" })).toEqual([
+      { loanId: "L2", name: "SBI Loan", active: true },
+      { loanId: "L1", name: "Old loan", active: false },
+    ]);
+    // After a close, activeLoanId is null: every loan is a past one.
+    expect(fundLoanLinks({ purposes, activeLoanId: null }).map((l) => [l.loanId, l.active])).toEqual([
+      ["L1", false],
+      ["L2", false],
+    ]);
+    expect(fundLoanLinks({ purposes: [purpose("p1", "Savings")] })).toEqual([]);
   });
 });
