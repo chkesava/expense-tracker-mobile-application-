@@ -52,6 +52,10 @@ export function groupFundFromDoc(id: string, data: Record<string, unknown> | und
     totals: totalsFrom(data.totals),
     byPurpose,
     heldByAccount: numberMap(data.heldByAccount),
+    // Group Loan: the fund's one active loan. A string points at it; the
+    // literal null a close writes is kept as null (no loan); anything else
+    // reads as missing. Dropping it hid every loan from the screens (E2E B1).
+    activeLoanId: typeof data.activeLoanId === "string" ? data.activeLoanId : data.activeLoanId === null ? null : undefined,
     schemaVersion: typeof data.schemaVersion === "number" ? data.schemaVersion : undefined,
     version: typeof data.version === "number" ? data.version : undefined,
     lastEventId: typeof data.lastEventId === "string" ? data.lastEventId : undefined,

@@ -38,6 +38,15 @@ describe("groupFundFromDoc", () => {
     expect(groupFundFromDoc("f1", { name: "Dokra", purposes: [] })?.startPeriod).toBeUndefined();
   });
 
+  it("keeps activeLoanId, set or cleared, so screens can tell a fund with a loan from one without (E2E B1)", () => {
+    const base = { name: "Dokra", purposes: [] };
+    expect(groupFundFromDoc("f1", { ...base, activeLoanId: "L1" })?.activeLoanId).toBe("L1");
+    // A closed loan clears it with a literal null (buildCloseGroupLoan); keep the null, don't turn it into "missing".
+    expect(groupFundFromDoc("f1", { ...base, activeLoanId: null })?.activeLoanId).toBeNull();
+    expect(groupFundFromDoc("f1", base)?.activeLoanId).toBeUndefined();
+    expect(groupFundFromDoc("f1", { ...base, activeLoanId: 42 })?.activeLoanId).toBeUndefined();
+  });
+
   it("rejects something that isn't a fund", () => {
     expect(groupFundFromDoc("x", undefined)).toBeNull();
     expect(groupFundFromDoc("x", { name: "No purposes" })).toBeNull();
