@@ -218,7 +218,7 @@ jobs:
             echo "::warning::GEMINI_API_KEY is not set. nutrition-ai will return 500 until it is (SPENDLY-24)."
           fi
           unset GEMINI_VALUE
-          netlify deploy --prod \
+          netlify deploy --prod --no-build \
             --dir "$RUNNER_TEMP/publish" \
             --functions "$RUNNER_TEMP/functions" \
             --site "$NETLIFY_SITE_ID" \
